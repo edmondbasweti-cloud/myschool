@@ -298,9 +298,9 @@ class TenantProvisioningService
             BASE_PATH . '/storage/cache/'    . $slug,
             BASE_PATH . '/storage/logs/'     . $slug,
             BASE_PATH . '/storage/tenants/'  . $slug . '/config',
-            BASE_PATH . '/public/uploads/'   . $slug . '/school',
-            BASE_PATH . '/public/uploads/'   . $slug . '/students',
-            BASE_PATH . '/public/uploads/'   . $slug . '/documents',
+            PUBLIC_PATH . '/uploads/' . $slug . '/school',
+            PUBLIC_PATH . '/uploads/' . $slug . '/students',
+            PUBLIC_PATH . '/uploads/' . $slug . '/documents',
         ];
 
         foreach ($dirs as $dir) {

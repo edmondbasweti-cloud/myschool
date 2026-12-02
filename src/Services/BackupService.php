@@ -154,7 +154,7 @@ class BackupService
         $timestamp  = date('Y-m-d_His');
         $filename   = "{$slug}_files_{$timestamp}.tar.gz";
         $filepath   = "{$this->backupPath}/{$filename}";
-        $sourceDir  = BASE_PATH . "/public/uploads/{$slug}";
+        $sourceDir  = PUBLIC_PATH . "/uploads/{$slug}";
 
         if (!is_dir($sourceDir)) {
             throw new RuntimeException("Upload directory not found: {$sourceDir}");

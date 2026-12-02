@@ -145,8 +145,19 @@ class AccountController extends Controller
         $photoUrl = '/storage/uploads/teachers/' . $fileName;
         $referenced = $this->db->queryOne('SELECT id FROM teachers WHERE photo_path=? LIMIT 1', [$photoUrl]);
         $privatePath = dirname(__DIR__, 2) . '/storage/private/uploads/teachers/' . $fileName;
-        $legacyPublicPath = dirname(__DIR__, 2) . '/public/storage/uploads/teachers/' . $fileName;
-        $filePath = is_file($privatePath) ? $privatePath : $legacyPublicPath;
+        $legacyPaths = [
+            dirname(__DIR__, 2) . '/public/storage/uploads/teachers/' . $fileName,
+            PUBLIC_PATH . '/storage/uploads/teachers/' . $fileName,
+        ];
+        $filePath = $privatePath;
+        if (!is_file($filePath)) {
+            foreach ($legacyPaths as $legacyPath) {
+                if (is_file($legacyPath)) {
+                    $filePath = $legacyPath;
+                    break;
+                }
+            }
+        }
         if (!$referenced || !is_file($filePath)) {
             http_response_code(404);
             exit;

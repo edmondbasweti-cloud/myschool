@@ -27,8 +27,12 @@ if (PHP_SAPI === 'cli-server') {
  */
 
 // Define base paths
-define('BASE_PATH', dirname(__DIR__));
-define('PUBLIC_PATH', __DIR__);
+if (!defined('BASE_PATH')) {
+    define('BASE_PATH', dirname(__DIR__));
+}
+if (!defined('PUBLIC_PATH')) {
+    define('PUBLIC_PATH', __DIR__);
+}
 
 // Register the autoloader
 require BASE_PATH . '/vendor/autoload.php';

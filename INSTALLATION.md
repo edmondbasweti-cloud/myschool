@@ -78,12 +78,12 @@ Default login: admin@e2060.com / admin123
 - Set Document Root to: `/home/username/myschool/public`
 
 **If cPanel locks the main domain to `public_html`:**
-- Keep the main domain document root unchanged and ensure it contains no other site.
-- Temporarily copy `deploy/cpanel-main-root-lock.htaccess` to `public_html/.htaccess` before cloning.
-- Clone the project into `public_html/myschool`.
-- Copy `deploy/cpanel-main-root.htaccess` to `public_html/.htaccess`.
-- Copy `deploy/cpanel-main-root-index.php` to `public_html/index.php`.
-- This setup serves only `myschool/public` and blocks direct requests to the private project tree.
+- Keep the main domain document root unchanged and leave the full repository outside it, for example at `/home/username/repositories/myschool`.
+- Temporarily copy `deploy/cpanel-main-root-lock.htaccess` to `public_html/.htaccess` before changing the document-root files.
+- Create `public_html/public` and copy only `assets/`, `css/`, `js/`, `manifest.json`, `robots.txt`, and `service-worker.js` from the repository's `public` directory. Add `uploads/` or `storage/uploads/teachers/` only when those existing application files need to be migrated; do not copy `index.php`, `.htaccess`, `test.php`, or other PHP files.
+- Copy `deploy/cpanel-main-root.htaccess` to `public_html/.htaccess` and `deploy/cpanel-main-root-index.php` to `public_html/index.php`.
+- The wrapper expects the private clone at `/home/username/repositories/myschool`; it serves the copied public files while application code, dependencies, and `.env` remain outside the document root.
+- Keep the temporary lock active until the private clone, public files, production configuration, and database are ready. The final rewrite rules block direct access to private-repository paths.
 
 ### 8. Verify Installation
 

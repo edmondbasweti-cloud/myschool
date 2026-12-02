@@ -1011,10 +1011,14 @@ class SystemController extends Controller
         }
 
         $publicRoot = realpath(PUBLIC_PATH);
-        $candidate = realpath(BASE_PATH . DIRECTORY_SEPARATOR . str_replace(
+        $relativePath = ltrim($configuredPath, '/\\');
+        if (!str_starts_with($relativePath, 'public/')) {
+            return null;
+        }
+        $candidate = realpath(PUBLIC_PATH . DIRECTORY_SEPARATOR . str_replace(
             ['/', '\\'],
             DIRECTORY_SEPARATOR,
-            ltrim($configuredPath, '/\\')
+            substr($relativePath, strlen('public/'))
         ));
         if ($publicRoot === false || $candidate === false || !is_file($candidate)) {
             return null;
@@ -1035,7 +1039,11 @@ class SystemController extends Controller
             return;
         }
 
-        $previousFile = realpath(BASE_PATH . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $previousPath));
+        $previousFile = realpath(PUBLIC_PATH . DIRECTORY_SEPARATOR . str_replace(
+            '/',
+            DIRECTORY_SEPARATOR,
+            substr($previousPath, strlen('public/'))
+        ));
         $uploadDirectory = realpath(PUBLIC_PATH . '/uploads/school');
         if ($previousFile !== false
             && $uploadDirectory !== false

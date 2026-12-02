@@ -12,7 +12,7 @@ final class BackupServiceTest extends TestCase
     public function testEmptyUploadDirectoryCreatesAValidCompressedArchive(): void
     {
         $slug = 'backup-test-' . bin2hex(random_bytes(6));
-        $uploadDirectory = BASE_PATH . '/public/uploads/' . $slug;
+        $uploadDirectory = PUBLIC_PATH . '/uploads/' . $slug;
         if (!mkdir($uploadDirectory, 0755, true) && !is_dir($uploadDirectory)) {
             self::fail('The temporary upload directory could not be created.');
         }

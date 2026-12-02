@@ -98,7 +98,7 @@ class TenantAnalyticsService
     public function updateStorageMetrics(int $tenantId, string $slug, string $dbName): void
     {
         // Calculate storage used (uploads directory)
-        $uploadPath = BASE_PATH . "/public/uploads/{$slug}";
+        $uploadPath = PUBLIC_PATH . "/uploads/{$slug}";
         $storageMb  = $this->getDirectorySize($uploadPath);
 
         // Calculate database size

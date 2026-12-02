@@ -369,7 +369,7 @@ final class SchoolBackupService
 
     private function addDirectoryToArchive(ZipArchive $zip, string $relativeDirectory, array &$files): void
     {
-        $source = BASE_PATH . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relativeDirectory);
+        $source = $this->dataDirectoryPath($relativeDirectory);
         if (is_link($source)) {
             throw new RuntimeException('A configured school data directory is a symbolic link.');
         }
@@ -381,7 +381,7 @@ final class SchoolBackupService
         }
 
         $realRoot = realpath($source);
-        $baseRoot = realpath(BASE_PATH);
+        $baseRoot = realpath(str_starts_with($relativeDirectory, 'public/') ? PUBLIC_PATH : BASE_PATH);
         if ($realRoot === false || $baseRoot === false
             || strncasecmp($realRoot, $baseRoot . DIRECTORY_SEPARATOR, strlen($baseRoot . DIRECTORY_SEPARATOR)) !== 0) {
             throw new RuntimeException('A school data directory is outside the application storage area.');
@@ -613,6 +613,22 @@ final class SchoolBackupService
         }
     }
 
+    private function dataDirectoryPath(string $relativeDirectory): string
+    {
+        if (!in_array($relativeDirectory, self::DATA_DIRECTORIES, true)) {
+            throw new RuntimeException('A configured school data directory is invalid.');
+        }
+
+        if (str_starts_with($relativeDirectory, 'public/')) {
+            $relativeDirectory = substr($relativeDirectory, strlen('public/'));
+            $root = PUBLIC_PATH;
+        } else {
+            $root = BASE_PATH;
+        }
+
+        return $root . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relativeDirectory);
+    }
+
     private function replaceDataDirectories(string $stagedRoot, string $previousRoot): void
     {
         if (!mkdir($previousRoot, 0700, true) && !is_dir($previousRoot)) {
@@ -621,7 +637,7 @@ final class SchoolBackupService
         $changes = [];
         try {
             foreach (self::DATA_DIRECTORIES as $relative) {
-                $target = BASE_PATH . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relative);
+                $target = $this->dataDirectoryPath($relative);
                 $staged = $stagedRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relative);
                 $previous = $previousRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relative);
                 if (is_link($target) || !is_dir($staged)) {
