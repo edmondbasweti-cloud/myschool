@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- PHP 8.5 or higher
+- PHP 8.2 or higher
 - MySQL 8.0 or MariaDB 10.5+
 - Apache with mod_rewrite
 - Composer
@@ -32,7 +32,7 @@ DB_DATABASE=username_e2060school
 DB_USERNAME=username_e2060user
 DB_PASSWORD=your-secure-password
 
-APP_URL=https://yourschool.com
+APP_URL=https://newlife2025.co.ke
 APP_ENV=production
 APP_DEBUG=false
 SESSION_SECURE=true
@@ -40,6 +40,7 @@ SESSION_HTTPONLY=true
 SESSION_SAMESITE=Strict
 ```
 Generate `APP_KEY` with `php -r "echo bin2hex(random_bytes(32)), PHP_EOL;"`. Use dedicated non-root MySQL accounts with nonblank passwords for the school database, registry database, and each tenant database. Point the web document root at `public/`; production startup rejects unsafe configuration.
+The deployment `.env` takes precedence over `config.php`; `config.php` is optional and is intentionally excluded from Git.
 
 ### 4. Install Dependencies
 ```bash
