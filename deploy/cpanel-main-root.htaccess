@@ -4,7 +4,11 @@ Options -Indexes
     RewriteEngine On
 
     RewriteCond %{THE_REQUEST} \s/+myschool(?:/|\s|\?) [NC]
-    RewriteRule ^myschool(?:/|$) - [F,L]
+    RewriteRule ^myschool(?:/|$) - [NC,F,L]
+
+    RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/ [NC]
+    RewriteCond %{HTTPS} off
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
 
     RewriteCond %{REQUEST_FILENAME} -f [OR]
     RewriteCond %{REQUEST_FILENAME} -d

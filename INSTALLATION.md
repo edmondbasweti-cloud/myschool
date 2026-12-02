@@ -79,6 +79,7 @@ Default login: admin@e2060.com / admin123
 
 **If cPanel locks the main domain to `public_html`:**
 - Keep the main domain document root unchanged and ensure it contains no other site.
+- Temporarily copy `deploy/cpanel-main-root-lock.htaccess` to `public_html/.htaccess` before cloning.
 - Clone the project into `public_html/myschool`.
 - Copy `deploy/cpanel-main-root.htaccess` to `public_html/.htaccess`.
 - Copy `deploy/cpanel-main-root-index.php` to `public_html/index.php`.
