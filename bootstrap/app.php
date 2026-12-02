@@ -16,17 +16,25 @@ use E2060\Security\ProductionEnvironmentValidator;
 use E2060\Services\SchoolInformationService;
 use Dotenv\Dotenv;
 
-// config.php reads getenv(), so load the deployment environment before including it.
+// Load private deployment settings before applying non-secret config defaults.
 Dotenv::createUnsafeImmutable(BASE_PATH)->safeLoad();
 
-// Load configuration from config.php and populate $_ENV
-$_configValues = require BASE_PATH . '/config.php';
+// config.php is intentionally excluded from deployments; .env is sufficient there.
+$_environmentOverrides = $_ENV;
+$configPath = BASE_PATH . '/config.php';
+$_configValues = is_file($configPath) ? require $configPath : [];
+if (!is_array($_configValues)) {
+    throw new RuntimeException('Configuration file must return an array.');
+}
 foreach ($_configValues as $__k => $__v) {
+    $__v = $_environmentOverrides[$__k] ?? $__v;
     $_ENV[$__k] = $__v;
-    // Also set in $_SERVER so code that reads $_SERVER still works
     $_SERVER[$__k] = $__v;
 }
-unset($_configValues, $__k, $__v);
+foreach ($_environmentOverrides as $__k => $__v) {
+    $_SERVER[$__k] = $__v;
+}
+unset($_configValues, $_environmentOverrides, $configPath, $__k, $__v);
 
 // Load global helper functions
 require BASE_PATH . '/src/Core/helpers.php';

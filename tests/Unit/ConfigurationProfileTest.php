@@ -29,6 +29,45 @@ final class ConfigurationProfileTest extends TestCase
         self::assertNotSame('e2060_school', $config['DB_DATABASE']);
     }
 
+    public function testBootstrapPrefersEnvironmentValuesOverPrivateConfigDefaults(): void
+    {
+        $script = sprintf(
+            'define("BASE_PATH", %s);'
+            . '$_SERVER["HTTP_HOST"] = "localhost";'
+            . '$_ENV["APP_ENV"] = "local";'
+            . '$_ENV["APP_NAME"] = "Environment Override";'
+            . '$_ENV["APP_URL"] = "https://environment.example";'
+            . 'require BASE_PATH . "/vendor/autoload.php";'
+            . 'require BASE_PATH . "/bootstrap/app.php";'
+            . 'echo json_encode([$_ENV["APP_NAME"], $_ENV["APP_URL"]]);',
+            var_export(BASE_PATH, true)
+        );
+        $process = proc_open(
+            [PHP_BINARY, '-r', $script],
+            [
+                0 => ['pipe', 'r'],
+                1 => ['pipe', 'w'],
+                2 => ['pipe', 'w'],
+            ],
+            $pipes,
+            BASE_PATH
+        );
+
+        self::assertIsResource($process);
+        fclose($pipes[0]);
+        $stdout = stream_get_contents($pipes[1]);
+        $stderr = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $exitCode = proc_close($process);
+
+        self::assertSame(0, $exitCode, $stderr);
+        self::assertSame(
+            ['Environment Override', 'https://environment.example'],
+            json_decode($stdout, true, 512, JSON_THROW_ON_ERROR)
+        );
+    }
+
     private function loadConfigForHost(string $host): array
     {
         $serverKeys = ['HTTP_HOST', 'SERVER_NAME'];
