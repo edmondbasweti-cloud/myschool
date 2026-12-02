@@ -14,6 +14,10 @@ use E2060\Core\CacheStore;
 use E2060\Core\RedisCache;
 use E2060\Security\ProductionEnvironmentValidator;
 use E2060\Services\SchoolInformationService;
+use Dotenv\Dotenv;
+
+// config.php reads getenv(), so load the deployment environment before including it.
+Dotenv::createUnsafeImmutable(BASE_PATH)->safeLoad();
 
 // Load configuration from config.php and populate $_ENV
 $_configValues = require BASE_PATH . '/config.php';
