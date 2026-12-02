@@ -1,0 +1,20 @@
+CREATE TABLE IF NOT EXISTS elearning_materials (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    lesson_id BIGINT UNSIGNED NOT NULL,
+    display_name VARCHAR(255) NOT NULL,
+    storage_name VARCHAR(96) NOT NULL UNIQUE,
+    file_extension VARCHAR(12) NOT NULL,
+    mime_type VARCHAR(127) NOT NULL,
+    media_type ENUM('document','image','audio','video') NOT NULL,
+    file_size BIGINT UNSIGNED NOT NULL,
+    uploaded_by INT UNSIGNED NOT NULL,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    removed_at DATETIME NULL,
+    removed_by INT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_elearning_material_lesson FOREIGN KEY (lesson_id) REFERENCES elearning_lessons(id) ON DELETE RESTRICT,
+    CONSTRAINT fk_elearning_material_uploader FOREIGN KEY (uploaded_by) REFERENCES users(id) ON DELETE RESTRICT,
+    CONSTRAINT fk_elearning_material_remover FOREIGN KEY (removed_by) REFERENCES users(id) ON DELETE SET NULL,
+    INDEX idx_elearning_material_lesson (lesson_id,is_active,created_at),
+    INDEX idx_elearning_material_type (media_type,is_active)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

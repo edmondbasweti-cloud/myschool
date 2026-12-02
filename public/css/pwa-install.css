@@ -1,0 +1,105 @@
+.pwa-install[hidden],
+.pwa-install__message span[hidden] {
+    display: none;
+}
+
+.pwa-install {
+    position: fixed;
+    z-index: 1000;
+    right: 1rem;
+    bottom: 1rem;
+    display: flex;
+    align-items: center;
+    gap: .7rem;
+    width: min(27rem, calc(100vw - 2rem));
+    padding: .85rem 1rem;
+    border: 2px solid #f59e0b;
+    border-radius: .75rem;
+    background: linear-gradient(135deg, #fffdfa, #fff7ed);
+    box-shadow: 0 8px 28px rgb(82 48 10 / 16%);
+    color: #173326;
+    animation: pwa-install-warm-glow 2s ease-in-out infinite;
+}
+
+.pwa-install__logo {
+    flex: 0 0 3rem;
+    width: 3rem;
+    height: 3rem;
+    border: 1px solid #fed7aa;
+    border-radius: .65rem;
+    background: #fff;
+    object-fit: cover;
+}
+
+.pwa-install__message {
+    display: grid;
+    flex: 1;
+    gap: .3rem;
+    font-size: .9rem;
+}
+
+.pwa-install__message strong {
+    color: #7c2d12;
+}
+
+.pwa-install__message span {
+    color: #43564b;
+    font-size: .82rem;
+    line-height: 1.45;
+}
+
+.pwa-install button {
+    border: 0;
+    border-radius: .4rem;
+    cursor: pointer;
+}
+
+.pwa-install__action {
+    padding: .55rem .8rem;
+    background: #087a48;
+    color: #fff;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.pwa-install__dismiss {
+    align-self: flex-start;
+    padding: 0 .2rem;
+    background: transparent;
+    color: #9a3412;
+    font-size: 1.25rem;
+}
+
+.pwa-install__dismiss:hover {
+    color: #c2410c;
+}
+
+.pwa-install button:focus-visible {
+    outline: 3px solid #0b5cab;
+    outline-offset: 2px;
+}
+
+@keyframes pwa-install-warm-glow {
+    0%, 100% {
+        border-color: #fbbf24;
+        box-shadow: 0 8px 28px rgb(82 48 10 / 16%), 0 0 5px 1px rgb(251 191 36 / 38%);
+    }
+    50% {
+        border-color: #f97316;
+        box-shadow: 0 8px 28px rgb(82 48 10 / 20%), 0 0 14px 3px rgb(249 115 22 / 48%);
+    }
+}
+
+@media (max-width: 480px) {
+    .pwa-install {
+        right: .5rem;
+        bottom: .5rem;
+        width: calc(100vw - 1rem);
+        gap: .5rem;
+        padding: .7rem;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pwa-install { animation: none; }
+}

@@ -1,0 +1,20 @@
+[2026-11-30 07:45:43] WARNING: Failed login attempt: sex@sex.com {"ip":"127.0.0.1","reason":"Invalid password"}
+[2026-11-30 12:19:57] INFO: User logged in: edmond@gmail.com {"user_id":26}
+[2026-11-30 12:25:12] INFO: User logged out {"user_id":26}
+[2026-11-30 12:51:09] INFO: User logged in: edmond@gmail.com {"user_id":26}
+[2026-11-30 12:51:41] INFO: User logged out {"user_id":26}
+[2026-11-30 13:10:38] INFO: User logged in: edmond@gmail.com {"user_id":26}
+[2026-11-30 13:11:14] INFO: User logged out {"user_id":26}
+[2026-11-30 13:33:21] INFO: User logged in: demo.teacher01@example.test {"user_id":4}
+[2026-11-30 13:33:34] INFO: User logged out {"user_id":4}
+[2026-11-30 13:33:39] INFO: User logged in: demo.teacher02@example.test {"user_id":5}
+[2026-11-30 13:35:52] INFO: User logged out {"user_id":5}
+[2026-11-30 13:39:17] INFO: User logged in: edmondmkenya@gmail.com {"user_id":25}
+[2026-11-30 13:43:23] INFO: User logged out {"user_id":25}
+[2026-11-30 22:45:53] INFO: User logged in: demo.teacher01@example.test {"user_id":4}
+[2026-11-30 22:46:08] INFO: User logged out {"user_id":4}
+[2026-11-30 22:46:15] INFO: User logged in: edmondmkenya@gmail.com {"user_id":25}
+[2026-11-30 22:46:19] INFO: User logged out {"user_id":25}
+[2026-11-30 22:46:26] INFO: User logged in: edmond@gmail.com {"user_id":26}
+[2026-11-30 22:46:37] INFO: User logged out {"user_id":26}
+[2026-11-30 22:46:53] INFO: User logged in: student-37@students.e2060.local {"user_id":24}

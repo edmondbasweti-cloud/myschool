@@ -1,0 +1,2 @@
+ALTER TABLE users
+    ADD COLUMN IF NOT EXISTS include_in_payroll TINYINT(1) NOT NULL DEFAULT 1 AFTER is_active;

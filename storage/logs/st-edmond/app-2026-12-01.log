@@ -1,0 +1,92 @@
+[2026-12-01 05:07:00] INFO: User logged out {"user_id":24}
+[2026-12-01 05:15:40] INFO: User logged in: admin@e2060.com {"user_id":1}
+[2026-12-01 05:18:52] INFO: User logged out {"user_id":1}
+[2026-12-01 05:44:55] INFO: User logged in: student-37@students.e2060.local {"user_id":24}
+[2026-12-01 05:48:26] INFO: User logged out {"user_id":24}
+[2026-12-01 05:48:32] INFO: User logged in: edmondmkenya@gmail.com {"user_id":25}
+[2026-12-01 05:50:01] INFO: User logged out {"user_id":25}
+[2026-12-01 05:54:31] INFO: User logged in: student-37@students.e2060.local {"user_id":24}
+[2026-12-01 05:55:22] INFO: User logged out {"user_id":24}
+[2026-12-01 05:55:59] INFO: User logged in: edmond@gmail.com {"user_id":26}
+[2026-12-01 08:55:56] INFO: User logged in: edmond@gmail.com {"user_id":26}
+[2026-12-01 08:56:12] INFO: User logged out {"user_id":26}
+[2026-12-01 08:56:20] INFO: User logged in: student-37@students.e2060.local {"user_id":24}
+[2026-12-01 10:08:21] INFO: User logged out {"user_id":24}
+[2026-12-01 10:08:56] INFO: User logged in: student-37@students.e2060.local {"user_id":24}
+[2026-12-01 10:10:35] INFO: User logged in: student-37@students.e2060.local {"user_id":24}
+[2026-12-01 10:25:24] INFO: User logged out {"user_id":24}
+[2026-12-01 10:25:31] INFO: User logged in: edmond@gmail.com {"user_id":26}
+[2026-12-01 10:25:37] INFO: User logged out {"user_id":26}
+[2026-12-01 10:37:51] INFO: User logged in: seed.parent01@example.test {"user_id":36}
+[2026-12-01 10:40:09] INFO: User logged in: demo.student@example.test {"user_id":37}
+[2026-12-01 10:40:54] INFO: User logged out {"user_id":37}
+[2026-12-01 10:41:56] INFO: User logged in: seed.parent01@example.test {"user_id":36}
+[2026-12-01 11:26:24] INFO: User logged out {"user_id":36}
+[2026-12-01 11:26:28] INFO: User logged in: demo.teacher@example.test {"user_id":29}
+[2026-12-01 11:27:34] INFO: User logged out {"user_id":29}
+[2026-12-01 11:27:35] INFO: User logged in: seed.parent01@example.test {"user_id":36}
+[2026-12-01 11:28:14] INFO: User logged out {"user_id":36}
+[2026-12-01 11:28:21] INFO: User logged in: demo.bursar@example.test {"user_id":31}
+[2026-12-01 11:29:29] INFO: User logged out {"user_id":36}
+[2026-12-01 11:29:30] INFO: User logged in: demo.bursar@example.test {"user_id":31}
+[2026-12-01 11:37:30] INFO: User logged out {"user_id":31}
+[2026-12-01 11:37:35] INFO: User logged in: demo.headteacher@example.test {"user_id":30}
+[2026-12-01 11:38:39] INFO: User logged out {"user_id":31}
+[2026-12-01 11:38:45] INFO: User logged in: demo.headteacher@example.test {"user_id":30}
+[2026-12-01 11:38:57] INFO: User logged out {"user_id":30}
+[2026-12-01 11:39:04] INFO: User logged in: demo.superadmin@example.test {"user_id":35}
+[2026-12-01 11:39:23] INFO: User logged out {"user_id":35}
+[2026-12-01 11:39:35] INFO: User logged in: demo.accounts@example.test {"user_id":32}
+[2026-12-01 11:43:05] INFO: User logged out {"user_id":30}
+[2026-12-01 11:43:06] INFO: User logged in: demo.bursar@example.test {"user_id":31}
+[2026-12-01 11:43:37] INFO: User logged out {"user_id":31}
+[2026-12-01 11:43:38] INFO: User logged in: demo.accounts@example.test {"user_id":32}
+[2026-12-01 11:57:57] INFO: User logged out {"user_id":32}
+[2026-12-01 11:58:06] INFO: User logged in: demo.librarian@example.test {"user_id":34}
+[2026-12-01 11:59:24] INFO: User logged out {"user_id":32}
+[2026-12-01 11:59:25] INFO: User logged in: demo.librarian@example.test {"user_id":34}
+[2026-12-01 12:09:59] INFO: User logged out {"user_id":34}
+[2026-12-01 12:13:04] INFO: User logged in: demo.dean@example.test {"user_id":33}
+[2026-12-01 12:13:57] INFO: User logged out {"user_id":34}
+[2026-12-01 12:13:58] INFO: User logged in: demo.dean@example.test {"user_id":33}
+[2026-12-01 12:25:55] INFO: User logged out {"user_id":33}
+[2026-12-01 12:26:04] INFO: User logged in: demo.student@example.test {"user_id":37}
+[2026-12-01 12:28:14] INFO: User logged out {"user_id":33}
+[2026-12-01 12:28:15] INFO: User logged in: demo.student@example.test {"user_id":37}
+[2026-12-01 12:30:15] INFO: User logged out {"user_id":37}
+[2026-12-01 12:30:16] INFO: User logged in: demo.dean@example.test {"user_id":33}
+[2026-12-01 12:30:51] INFO: User logged out {"user_id":37}
+[2026-12-01 14:12:07] INFO: User logged in: sweti@gmail.com {"user_id":3}
+[2026-12-01 14:53:50] INFO: User logged out {"user_id":3}
+[2026-12-01 16:13:42] INFO: User logged in: demo.superadmin@example.test {"user_id":35}
+[2026-12-01 16:28:38] INFO: User logged in: demo.admin@example.test {"user_id":28}
+[2026-12-01 16:28:48] INFO: User logged out {"user_id":28}
+[2026-12-01 16:28:48] INFO: User logged in: demo.superadmin@example.test {"user_id":35}
+[2026-12-01 16:29:39] INFO: User logged out {"user_id":35}
+[2026-12-01 16:35:42] INFO: User logged out {"user_id":35}
+[2026-12-01 16:35:59] INFO: User logged in: demo.superadmin@example.test {"user_id":35}
+[2026-12-01 16:36:24] INFO: User logged out {"user_id":35}
+[2026-12-01 16:45:21] INFO: User logged in: demo.superadmin@example.test {"user_id":35}
+[2026-12-01 21:49:14] INFO: User logged in: demo.superadmin@example.test {"user_id":35}
+[2026-12-01 22:27:02] INFO: User logged out {"user_id":35}
+[2026-12-01 22:29:07] INFO: User logged in: demo.superadmin@example.test {"user_id":35}
+[2026-12-01 22:29:13] INFO: User logged out {"user_id":35}
+[2026-12-01 22:32:57] INFO: User logged in: demo.superadmin@example.test {"user_id":35}
+[2026-12-01 22:33:24] INFO: User logged out {"user_id":35}
+[2026-12-01 22:35:39] INFO: User logged in: demo.superadmin@example.test {"user_id":35}
+[2026-12-01 22:41:15] INFO: User logged out {"user_id":35}
+[2026-12-01 22:46:52] INFO: User logged in: demo.superadmin@example.test {"user_id":35}
+[2026-12-01 23:22:26] INFO: User logged out {"user_id":35}
+[2026-12-01 23:23:40] INFO: User logged in: sixpacksiran@gmail.com {"user_id":3}
+[2026-12-01 23:24:48] INFO: User logged in: sweti@gmail.com {"user_id":3}
+[2026-12-01 23:26:47] INFO: User logged out {"user_id":3}
+[2026-12-01 23:27:02] INFO: User logged in: sweti@gmail.com {"user_id":3}
+[2026-12-01 23:52:02] INFO: User logged in: demo.admin@example.test {"user_id":28}
+[2026-12-01 23:52:36] INFO: User logged out {"user_id":28}
+[2026-12-01 23:55:47] INFO: User logged out {"user_id":3}
+[2026-12-01 23:55:52] INFO: User logged in: demo.student@example.test {"user_id":37}
+[2026-12-01 23:56:55] INFO: User logged in: demo.admin@example.test {"user_id":28}
+[2026-12-01 23:57:01] INFO: User logged out {"user_id":37}
+[2026-12-01 23:57:08] INFO: User logged in: demo.teacher@example.test {"user_id":29}
+[2026-12-01 23:57:36] INFO: User logged out {"user_id":29}
+[2026-12-01 23:57:44] INFO: User logged in: demo.superadmin@example.test {"user_id":35}

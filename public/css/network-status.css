@@ -1,0 +1,93 @@
+.network-alert[hidden],
+.network-alert__spinner[hidden] {
+    display: none;
+}
+
+.network-alert {
+    position: fixed;
+    z-index: 2000;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 1rem;
+    background: rgb(16 28 21 / 38%);
+}
+
+.network-alert__card {
+    width: min(27rem, 100%);
+    padding: 1.5rem;
+    border: 2px solid transparent;
+    border-radius: .85rem;
+    background: #fff;
+    box-shadow: 0 16px 48px rgb(0 0 0 / 24%);
+    color: #173326;
+    text-align: center;
+}
+
+.network-alert--offline .network-alert__card {
+    border-color: #dc2626;
+    box-shadow: 0 0 0 3px rgb(220 38 38 / 16%), 0 0 22px 6px rgb(220 38 38 / 52%);
+    animation: network-alert-red-glow 1.4s ease-in-out infinite alternate;
+}
+
+.network-alert__card h2 {
+    margin: .35rem 0;
+    font-size: 1.2rem;
+}
+
+.network-alert__card p {
+    margin: .5rem 0 1.1rem;
+    color: #43564b;
+    line-height: 1.5;
+}
+
+.network-alert__actions {
+    display: flex;
+    justify-content: center;
+    gap: .65rem;
+}
+
+.network-alert__actions button {
+    padding: .6rem .9rem;
+    border: 1px solid #087a48;
+    border-radius: .45rem;
+    background: #087a48;
+    color: #fff;
+    cursor: pointer;
+    font: inherit;
+    font-weight: 600;
+}
+
+.network-alert__actions button + button {
+    background: #fff;
+    color: #087a48;
+}
+
+.network-alert__actions button:focus-visible {
+    outline: 3px solid #0b5cab;
+    outline-offset: 2px;
+}
+
+.network-alert__spinner {
+    display: inline-block;
+    width: 2rem;
+    height: 2rem;
+    border: 3px solid #d5e5dc;
+    border-top-color: #087a48;
+    border-radius: 50%;
+    animation: network-alert-spin .8s linear infinite;
+}
+
+@keyframes network-alert-spin {
+    to { transform: rotate(360deg); }
+}
+
+@keyframes network-alert-red-glow {
+    from { box-shadow: 0 0 0 2px rgb(220 38 38 / 12%), 0 0 12px 3px rgb(220 38 38 / 38%); }
+    to { box-shadow: 0 0 0 4px rgb(220 38 38 / 24%), 0 0 26px 8px rgb(220 38 38 / 62%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .network-alert__spinner { animation-duration: 2s; }
+    .network-alert--offline .network-alert__card { animation: none; }
+}

@@ -1,0 +1,120 @@
+================================================================================
+                    E2060 SCHOOL - RUN DATABASE MIGRATIONS
+================================================================================
+
+QUICK START - Choose one method below based on your OS:
+
+═══════════════════════════════════════════════════════════════════════════════
+WINDOWS - Method 1 (Easy - Click to Run)
+═══════════════════════════════════════════════════════════════════════════════
+
+1. Double-click: migrate.bat
+   OR
+2. In Command Prompt: migrate.bat
+   OR  
+3. In PowerShell: .\migrate.ps1
+
+═══════════════════════════════════════════════════════════════════════════════
+WINDOWS - Method 2 (Manual)
+═══════════════════════════════════════════════════════════════════════════════
+
+1. Open Command Prompt (cmd.exe)
+2. Navigate to project directory:
+   cd C:\xampp\htdocs\myschool
+
+3. Run migration:
+   php database/migrate.php
+
+═══════════════════════════════════════════════════════════════════════════════
+LINUX / MAC
+═══════════════════════════════════════════════════════════════════════════════
+
+1. Open Terminal
+2. Navigate to project directory:
+   cd /path/to/myschool
+
+3. Make script executable (first time only):
+   chmod +x migrate.sh
+
+4. Run migration:
+   ./migrate.sh
+   
+   OR directly:
+   php database/migrate.php
+
+═══════════════════════════════════════════════════════════════════════════════
+WHAT WILL HAPPEN
+═══════════════════════════════════════════════════════════════════════════════
+
+✓ Connect to MySQL database server
+✓ Create database (if not exists)
+✓ Run all 7 migration files in order:
+  1. Core system tables (roles, users, permissions)
+  2. Student management tables
+  3. Finance schema
+  4. Academic/subject/teacher/class tables
+  5. Timetable and scheduling tables
+  6. Grading and assessment tables
+  7. Transcripts and report cards
+
+✓ Display results and created tables
+✓ Show success message
+
+Expected Output:
+  Applied: 7 migrations
+  Skipped: 0
+  Created: 40+ database tables
+
+═══════════════════════════════════════════════════════════════════════════════
+REQUIREMENTS
+═══════════════════════════════════════════════════════════════════════════════
+
+✓ MySQL/XAMPP running
+✓ PHP installed
+✓ Composer dependencies installed (vendor folder exists)
+✓ .env file configured with database credentials
+
+═══════════════════════════════════════════════════════════════════════════════
+TROUBLESHOOTING
+═══════════════════════════════════════════════════════════════════════════════
+
+"PHP is not installed or not in PATH"
+→ Install PHP or add C:\xampp\php to your PATH
+
+"Database connection failed"
+→ Check .env file for correct DB credentials
+→ Ensure MySQL is running
+→ Default: host=localhost, user=root, password=(empty)
+
+"Table already exists warnings"
+→ Normal - script skips existing tables
+→ Everything still works fine
+
+"Access denied for user 'root'"
+→ Update .env file with correct credentials
+
+For detailed help, see: DATABASE_SETUP.md
+
+═══════════════════════════════════════════════════════════════════════════════
+DEFAULT LOGIN AFTER MIGRATION
+═══════════════════════════════════════════════════════════════════════════════
+
+Email:    admin@e2060.com
+Password: admin123
+
+⚠️  IMPORTANT: Change this password immediately in production!
+
+═══════════════════════════════════════════════════════════════════════════════
+NEXT STEPS
+═══════════════════════════════════════════════════════════════════════════════
+
+1. Run the migration script (choose method above)
+2. Wait for "Migration completed successfully!" message
+3. Start your web server
+4. Go to http://localhost/myschool
+5. Login with admin@e2060.com / admin123
+6. Start adding teachers and students
+
+═══════════════════════════════════════════════════════════════════════════════
+
+Questions? Check DATABASE_SETUP.md for detailed information

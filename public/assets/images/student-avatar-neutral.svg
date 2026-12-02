@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-label="Student avatar">
+  <defs><linearGradient id="bg" x2="0" y2="1"><stop stop-color="#eaf5ee"/><stop offset="1" stop-color="#d8eadf"/></linearGradient></defs>
+  <circle cx="48" cy="48" r="48" fill="url(#bg)"/>
+  <path d="M15 94c2-19 15-30 33-30s31 11 33 30" fill="#4a8c68"/>
+  <path d="M34 59h28v15c-7 9-21 9-28 0z" fill="#e6ae8a"/>
+  <ellipse cx="48" cy="41" rx="22" ry="26" fill="#f1c39f"/>
+  <path d="M26 40c-1-20 8-30 22-30 15 0 24 11 22 30-6-8-14-11-22-11s-15 3-22 11z" fill="#46564b"/>
+  <path d="M35 43h5m16 0h5" stroke="#394557" stroke-width="3" stroke-linecap="round"/>
+  <path d="M43 55c3 3 7 3 10 0" fill="none" stroke="#a95852" stroke-width="2.5" stroke-linecap="round"/>
+</svg>

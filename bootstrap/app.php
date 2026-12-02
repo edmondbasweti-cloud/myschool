@@ -1,0 +1,174 @@
+<?php
+declare(strict_types=1);
+
+use E2060\Core\Application;
+use E2060\Core\Container;
+use E2060\Core\Config;
+use E2060\Core\Database;
+use E2060\Core\Router;
+use E2060\Core\Session;
+use E2060\Core\Logger;
+use E2060\Core\TenantManager;
+use E2060\Core\Cache;
+use E2060\Core\CacheStore;
+use E2060\Core\RedisCache;
+use E2060\Security\ProductionEnvironmentValidator;
+use E2060\Services\SchoolInformationService;
+
+// Load configuration from config.php and populate $_ENV
+$_configValues = require BASE_PATH . '/config.php';
+foreach ($_configValues as $__k => $__v) {
+    $_ENV[$__k] = $__v;
+    // Also set in $_SERVER so code that reads $_SERVER still works
+    $_SERVER[$__k] = $__v;
+}
+unset($_configValues, $__k, $__v);
+
+// Load global helper functions
+require BASE_PATH . '/src/Core/helpers.php';
+
+// Keep production responses opaque even if APP_DEBUG is misconfigured.
+$isProduction = strtolower((string)($_ENV['APP_ENV'] ?? '')) === 'production';
+if (!$isProduction && ($_ENV['APP_DEBUG'] ?? 'false') === 'true') {
+    error_reporting(E_ALL);
+    ini_set('display_errors', '1');
+} else {
+    error_reporting(E_ALL & ~E_DEPRECATED & ~E_STRICT);
+    ini_set('display_errors', '0');
+}
+
+ProductionEnvironmentValidator::validate($_ENV);
+
+// Set default timezone
+date_default_timezone_set($_ENV['APP_TIMEZONE'] ?? 'UTC');
+
+// ----------------------------------------------------------------
+// Create the dependency injection container
+// ----------------------------------------------------------------
+$container = new Container();
+
+// ----------------------------------------------------------------
+// TenantManager — resolves which school this request belongs to
+// ----------------------------------------------------------------
+$container->singleton(TenantManager::class, function () {
+    return new TenantManager([
+        'host'        => $_ENV['REGISTRY_DB_HOST']     ?? $_ENV['DB_HOST']     ?? 'localhost',
+        'port'        => (int)($_ENV['REGISTRY_DB_PORT'] ?? $_ENV['DB_PORT']   ?? 3306),
+        'database'    => $_ENV['REGISTRY_DB_NAME']     ?? 'ebas_registry',
+        'username'    => $_ENV['REGISTRY_DB_USERNAME'] ?? $_ENV['DB_USERNAME'] ?? 'root',
+        'password'    => $_ENV['REGISTRY_DB_PASSWORD'] ?? $_ENV['DB_PASSWORD'] ?? '',
+        'saas_base_domain' => $_ENV['SAAS_BASE_DOMAIN'] ?? '',
+    ]);
+});
+
+// ----------------------------------------------------------------
+// Config — base app config (DB values are overridden per-tenant at runtime)
+// ----------------------------------------------------------------
+$container->singleton(Config::class, function () {
+    return new Config([
+        'app' => [
+            'name'     => $_ENV['APP_NAME'],
+            'env'      => $_ENV['APP_ENV'],
+            'debug'    => $_ENV['APP_DEBUG'] === 'true',
+            'url'      => $_ENV['APP_URL'],
+            'timezone' => $_ENV['APP_TIMEZONE'],
+            'key'      => $_ENV['APP_KEY'],
+        ],
+        'database' => [
+            'connection' => $_ENV['DB_CONNECTION'],
+            'host'       => $_ENV['DB_HOST'],
+            'port'       => (int)$_ENV['DB_PORT'],
+            'database'   => $_ENV['DB_DATABASE'],
+            'username'   => $_ENV['DB_USERNAME'],
+            'password'   => $_ENV['DB_PASSWORD'],
+            'charset'    => $_ENV['DB_CHARSET'],
+            'collation'  => $_ENV['DB_COLLATION'],
+        ],
+        'session' => [
+            'lifetime' => (int)$_ENV['SESSION_LIFETIME'],
+            'secure'   => $_ENV['SESSION_SECURE'] === 'true',
+            'httponly' => $_ENV['SESSION_HTTPONLY'] === 'true',
+            'samesite' => $_ENV['SESSION_SAMESITE'],
+        ],
+        'rate_limit' => [
+            'login' => (int)$_ENV['RATE_LIMIT_LOGIN'],
+            'api'   => (int)$_ENV['RATE_LIMIT_API'],
+        ],
+        'logging' => [
+            'level'       => $_ENV['LOG_LEVEL'],
+            'path'        => BASE_PATH . '/' . ($_ENV['LOG_PATH'] ?? 'storage/logs'),
+            'tenant_slug' => $_ENV['TENANT_SLUG'] ?? '',
+        ],
+    ]);
+});
+
+// ----------------------------------------------------------------
+// Logger
+// ----------------------------------------------------------------
+$container->singleton(Logger::class, function (Container $c) {
+    $config = $c->get(Config::class);
+    return new Logger($config->get('logging'));
+});
+
+// ----------------------------------------------------------------
+// Database — starts with the default DB; TenantMiddleware switches it
+// ----------------------------------------------------------------
+$container->singleton(Database::class, function (Container $c) {
+    $config = $c->get(Config::class);
+    return new Database($config->get('database'));
+});
+
+// ----------------------------------------------------------------
+// Session — tenant-scoped so sessions from School A cannot bleed into School B
+// ----------------------------------------------------------------
+$container->singleton(Session::class, function (Container $c) {
+    $config        = $c->get(Config::class);
+    $tenantManager = $c->get(TenantManager::class);
+
+    $slug        = $tenantManager->hasTenant() && !$tenantManager->isCentralHost()
+        ? $tenantManager->slug()
+        : '_platform';
+    $sessionPath = BASE_PATH . '/storage/sessions/' . $slug;
+
+    if (!is_dir($sessionPath)) {
+        mkdir($sessionPath, 0755, true);
+    }
+
+    $sessionConfig = $config->get('session');
+    $sessionConfig['save_path'] = $sessionPath;
+
+    return new Session($sessionConfig);
+});
+
+// ----------------------------------------------------------------
+// Cache — tenant-scoped file cache
+// ----------------------------------------------------------------
+$container->singleton(Cache::class, function (Container $c) {
+    $tenantManager = $c->get(TenantManager::class);
+    $slug          = $tenantManager->hasTenant() ? $tenantManager->slug() : '_platform';
+    return new Cache(BASE_PATH . '/storage/cache', $slug);
+});
+
+$container->singleton(CacheStore::class, function (Container $c) {
+    $tenantManager = $c->get(TenantManager::class);
+    $slug          = $tenantManager->hasTenant() ? $tenantManager->slug() : '_platform';
+    $fileCache     = new Cache(BASE_PATH . '/storage/cache', $slug);
+    return new RedisCache($slug, $fileCache);
+});
+
+// ----------------------------------------------------------------
+// Router
+// ----------------------------------------------------------------
+$container->singleton(Router::class, function (Container $c) {
+    return new Router($c);
+});
+
+// ----------------------------------------------------------------
+// Application
+// ----------------------------------------------------------------
+$app = new Application($container);
+
+// Load routes
+require BASE_PATH . '/routes/web.php';
+
+return $app;

@@ -1,0 +1,23 @@
+CREATE TABLE IF NOT EXISTS school_governance_members (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    committee ENUM('BOM','PTA') NOT NULL,
+    full_name VARCHAR(160) NOT NULL,
+    position_title VARCHAR(120) NOT NULL,
+    phone VARCHAR(40) NOT NULL,
+    email VARCHAR(190) NULL,
+    address VARCHAR(255) NULL,
+    occupation VARCHAR(150) NULL,
+    student_admission_number VARCHAR(40) NULL,
+    term_label VARCHAR(80) NULL,
+    start_date DATE NULL,
+    end_date DATE NULL,
+    notes TEXT NULL,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_by INT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    deleted_at TIMESTAMP NULL DEFAULT NULL,
+    CONSTRAINT fk_school_governance_creator FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL,
+    INDEX idx_governance_committee_active (committee,is_active,deleted_at),
+    INDEX idx_governance_member_name (full_name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

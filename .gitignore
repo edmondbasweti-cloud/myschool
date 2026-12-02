@@ -1,0 +1,46 @@
+# Environment & Config
+.env
+.env.local
+.env.*.local
+/config.php
+/ACCESS_LINKS.txt
+
+# Dependencies
+/vendor/
+
+# Storage & Cache
+/storage/logs/*.log
+/storage/cache/*
+!/storage/cache/.gitkeep
+/storage/sessions/*
+!/storage/sessions/.gitkeep
+/storage/uploads/*
+!/storage/uploads/.gitkeep
+/storage/backups/*
+/storage/private/*
+/storage/tenants/*
+/storage/elearning/*
+/storage/rate_limits/*
+/storage/config/*.json
+/public/uploads/*
+/public/test.php
+/phpunit.result.cache
+/.phpunit.result.cache
+
+# IDE & System
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Build artifacts
+/node_modules/
+npm-debug.log
+yarn-error.log
+
+# Temporary files
+/tmp/
+*.tmp

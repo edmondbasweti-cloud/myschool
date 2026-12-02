@@ -1,0 +1,7 @@
+User-agent: *
+Disallow: /storage/
+Disallow: /database/
+Disallow: /vendor/
+Disallow: /config/
+Disallow: /src/
+Allow: /

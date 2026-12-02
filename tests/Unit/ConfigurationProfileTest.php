@@ -1,0 +1,74 @@
+<?php
+
+declare(strict_types=1);
+
+namespace E2060\Tests\Unit;
+
+use PHPUnit\Framework\TestCase;
+
+final class ConfigurationProfileTest extends TestCase
+{
+    public function testLocalhostUsesOfflineXamppSettings(): void
+    {
+        $config = $this->loadConfigForHost('localhost');
+
+        self::assertSame('local', $config['APP_ENV']);
+        self::assertSame('http://localhost/myschool', $config['APP_URL']);
+        self::assertSame('e2060_school', $config['DB_DATABASE']);
+        self::assertSame('root', $config['DB_USERNAME']);
+        self::assertSame('ebas_registry', $config['REGISTRY_DB_NAME']);
+        self::assertSame('false', $config['SESSION_SECURE']);
+    }
+
+    public function testLiveHostUsesProductionSettings(): void
+    {
+        $config = $this->loadConfigForHost('selebmoney.site');
+
+        self::assertSame('production', $config['APP_ENV']);
+        self::assertSame('https://selebmoney.site', $config['APP_URL']);
+        self::assertNotSame('e2060_school', $config['DB_DATABASE']);
+    }
+
+    private function loadConfigForHost(string $host): array
+    {
+        $serverKeys = ['HTTP_HOST', 'SERVER_NAME'];
+        $previousServerValues = [];
+        foreach ($serverKeys as $key) {
+            $previousServerValues[$key] = [
+                'exists' => array_key_exists($key, $_SERVER),
+                'value' => $_SERVER[$key] ?? null,
+            ];
+        }
+
+        $environmentKeys = [
+            'APP_ENV', 'APP_URL', 'APP_DEBUG',
+            'DB_HOST', 'DB_PORT', 'DB_DATABASE', 'DB_USERNAME', 'DB_PASSWORD',
+            'REGISTRY_DB_HOST', 'REGISTRY_DB_PORT', 'REGISTRY_DB_NAME',
+            'REGISTRY_DB_USERNAME', 'REGISTRY_DB_PASSWORD',
+        ];
+        $previousEnvironmentValues = [];
+        foreach ($environmentKeys as $key) {
+            $value = getenv($key);
+            $previousEnvironmentValues[$key] = $value;
+            putenv($key);
+        }
+
+        try {
+            $_SERVER['HTTP_HOST'] = $host;
+            unset($_SERVER['SERVER_NAME']);
+
+            return require BASE_PATH . '/config.php';
+        } finally {
+            foreach ($previousServerValues as $key => $previous) {
+                if ($previous['exists']) {
+                    $_SERVER[$key] = $previous['value'];
+                } else {
+                    unset($_SERVER[$key]);
+                }
+            }
+            foreach ($previousEnvironmentValues as $key => $value) {
+                putenv($value === false ? $key : $key . '=' . $value);
+            }
+        }
+    }
+}

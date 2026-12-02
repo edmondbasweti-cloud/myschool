@@ -1,0 +1,41 @@
+[2026-11-29 10:24:54] INFO: User logged in: admin@e2060.com {"user_id":1}
+[2026-11-29 10:25:39] INFO: User logged out {"user_id":1}
+[2026-11-29 10:26:07] WARNING: Failed login attempt: superadmin@ebassoft.com {"ip":"127.0.0.1","reason":"User not found"}
+[2026-11-29 10:41:16] INFO: User logged in: admin@e2060.com {"user_id":1}
+[2026-11-29 11:54:39] WARNING: Failed login attempt: superadmin@ebassoft.com {"ip":"127.0.0.1","reason":"User not found"}
+[2026-11-29 11:54:44] INFO: User logged in: admin@e2060.com {"user_id":1}
+[2026-11-29 12:12:13] INFO: User logged in: admin@e2060.com {"user_id":1}
+[2026-11-29 12:12:45] WARNING: Failed login attempt: superadmin@ebassoft.com {"ip":"127.0.0.1","reason":"User not found"}
+[2026-11-29 12:48:26] WARNING: Failed login attempt: edmond@gmail.com {"ip":"127.0.0.1","reason":"Invalid password"}
+[2026-11-29 12:48:42] WARNING: Failed login attempt: edmond@gmail.com {"ip":"127.0.0.1","reason":"Invalid password"}
+[2026-11-29 12:50:14] INFO: User logged in: edmond@gmail.com {"user_id":26}
+[2026-11-29 12:51:06] INFO: User logged out {"user_id":26}
+[2026-11-29 12:52:55] WARNING: Failed login attempt: kenya@gmail.com {"ip":"127.0.0.1","reason":"User not found"}
+[2026-11-29 12:53:38] INFO: User logged in: edmond@gmail.com {"user_id":26}
+[2026-11-29 12:53:49] INFO: User logged out {"user_id":26}
+[2026-11-29 12:56:02] WARNING: Failed login attempt: edmondkenyadeveloper@gmail.com {"ip":"127.0.0.1","reason":"User not found"}
+[2026-11-29 13:06:47] INFO: User logged in: admin@e2060.com {"user_id":1}
+[2026-11-29 13:14:06] WARNING: Failed login attempt: edmondkenyadeveloper@gmail.com {"ip":"127.0.0.1","reason":"User not found"}
+[2026-11-29 13:14:40] INFO: User logged in: sixpacksiran@gmail.com {"user_id":3}
+[2026-11-29 13:19:27] WARNING: Failed login attempt: admin@e2060.com {"ip":"127.0.0.1","reason":"Account inactive"}
+[2026-11-29 13:20:09] WARNING: Failed login attempt: superadmin@ebassoft.com {"ip":"127.0.0.1","reason":"User not found"}
+[2026-11-29 13:20:12] WARNING: Failed login attempt: superadmin@ebassoft.com {"ip":"127.0.0.1","reason":"User not found"}
+[2026-11-29 13:20:12] WARNING: Failed login attempt: superadmin@ebassoft.com {"ip":"127.0.0.1","reason":"User not found"}
+[2026-11-29 13:26:33] WARNING: Failed login attempt: superadmin@ebassoft.com {"ip":"127.0.0.1","reason":"User not found"}
+[2026-11-29 13:27:52] WARNING: Failed login attempt: superadmin@ebassoft.com {"ip":"127.0.0.1","reason":"User not found"}
+[2026-11-29 13:36:35] INFO: User logged in: sixpacksiran@gmail.com {"user_id":3}
+[2026-11-29 13:45:09] INFO: User logged out {"user_id":3}
+[2026-11-29 15:12:25] INFO: User logged in: basweti@gmail.com {"user_id":3}
+[2026-11-29 15:15:23] INFO: User logged out {"user_id":3}
+[2026-11-29 15:15:31] WARNING: Failed login attempt: sex@sex.com {"ip":"127.0.0.1","reason":"Invalid password"}
+[2026-11-29 15:15:38] WARNING: Failed login attempt: sex@sex.com {"ip":"127.0.0.1","reason":"Invalid password"}
+[2026-11-29 15:15:45] WARNING: Failed login attempt: edmond@gmail.com {"ip":"127.0.0.1","reason":"Invalid password"}
+[2026-11-29 15:16:06] WARNING: Failed login attempt: edmond@gmail.com {"ip":"127.0.0.1","reason":"Invalid password"}
+[2026-11-29 15:16:44] INFO: User logged in: student-37@students.e2060.local {"user_id":24}
+[2026-11-29 15:16:57] INFO: User logged out {"user_id":24}
+[2026-11-29 16:25:59] INFO: User logged in: basweti@gmail.com {"user_id":3}
+[2026-11-29 16:28:45] INFO: User logged out {"user_id":3}
+[2026-11-29 16:29:12] INFO: User logged in: sixpacksiran@gmail.com {"user_id":3}
+[2026-11-29 16:32:25] INFO: User logged in: edmond@gmail.com {"user_id":26}
+[2026-11-29 16:32:41] INFO: User logged out {"user_id":26}
+[2026-11-29 22:06:00] INFO: User logged in: yondoruadmin@gmail.com {"user_id":3}
