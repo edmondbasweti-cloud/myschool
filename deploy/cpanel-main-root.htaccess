@@ -1,0 +1,18 @@
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    RewriteCond %{THE_REQUEST} \s/+myschool(?:/|\s|\?) [NC]
+    RewriteRule ^myschool(?:/|$) - [F,L]
+
+    RewriteCond %{REQUEST_FILENAME} -f [OR]
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^ - [L]
+
+    RewriteCond %{REQUEST_URI} \.(?:css|gif|html?|ico|jpe?g|js|json|png|svg|txt|webp|woff2?)$ [NC]
+    RewriteCond %{DOCUMENT_ROOT}/myschool/public/$1 -f
+    RewriteRule ^(.+)$ myschool/public/$1 [L]
+
+    RewriteRule ^ index.php [END]
+</IfModule>

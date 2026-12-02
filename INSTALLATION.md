@@ -77,6 +77,13 @@ Default login: admin@e2060.com / admin123
 - Create subdomain: `school.yourdomain.com`
 - Set Document Root to: `/home/username/myschool/public`
 
+**If cPanel locks the main domain to `public_html`:**
+- Keep the main domain document root unchanged and ensure it contains no other site.
+- Clone the project into `public_html/myschool`.
+- Copy `deploy/cpanel-main-root.htaccess` to `public_html/.htaccess`.
+- Copy `deploy/cpanel-main-root-index.php` to `public_html/index.php`.
+- This setup serves only `myschool/public` and blocks direct requests to the private project tree.
+
 ### 8. Verify Installation
 
 Visit: `https://yourschool.com/login`
