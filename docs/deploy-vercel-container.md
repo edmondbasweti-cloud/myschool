@@ -1,6 +1,6 @@
 # Deploying MySchool on Vercel
 
-The root `Dockerfile.vercel` selects Vercel's Container runtime and builds the
+The root `Dockerfile` selects Vercel's Container runtime and builds the
 application with PHP 8.2, Apache, Composer production dependencies, and the
 extensions required by the project. Apache serves `public/` as the document
 root. `.dockerignore` excludes local environment files, private configuration,
