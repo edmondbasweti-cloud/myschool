@@ -48,13 +48,6 @@ final class ProductionEnvironmentValidator
             (string)($environment['DB_PASSWORD'] ?? ''),
             $errors
         );
-        self::validateDatabaseCredentials(
-            'REGISTRY_DB_USERNAME',
-            (string)($environment['REGISTRY_DB_USERNAME'] ?? $environment['DB_USERNAME'] ?? ''),
-            (string)($environment['REGISTRY_DB_PASSWORD'] ?? $environment['DB_PASSWORD'] ?? ''),
-            $errors
-        );
-
         if ($errors !== []) {
             throw new RuntimeException('Unsafe production configuration: ' . implode('; ', $errors) . '.');
         }

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace E2060\Services;
 
+use E2060\Core\DatabaseConnectionOptions;
 use PDO;
 use RuntimeException;
 
@@ -112,21 +113,22 @@ class SchoolRegistrationService
             return $this->pdo;
         }
 
-        $host = $_ENV['REGISTRY_DB_HOST'] ?? $_ENV['DB_HOST'] ?? 'localhost';
-        $port = (int)($_ENV['REGISTRY_DB_PORT'] ?? $_ENV['DB_PORT'] ?? 3306);
-        $database = $_ENV['REGISTRY_DB_NAME'] ?? 'ebas_registry';
-        $username = $_ENV['REGISTRY_DB_USERNAME'] ?? $_ENV['DB_USERNAME'] ?? 'root';
-        $password = $_ENV['REGISTRY_DB_PASSWORD'] ?? $_ENV['DB_PASSWORD'] ?? '';
+        // Registry tables are in the same main database
+        $host     = $_ENV['DB_HOST']     ?? 'localhost';
+        $port     = (int)($_ENV['DB_PORT'] ?? 3306);
+        $database = $_ENV['DB_DATABASE'] ?? '';
+        $username = $_ENV['DB_USERNAME'] ?? 'root';
+        $password = $_ENV['DB_PASSWORD'] ?? '';
 
         $this->pdo = new PDO(
             "mysql:host={$host};port={$port};dbname={$database};charset=utf8mb4",
             $username,
             $password,
-            [
+            DatabaseConnectionOptions::forHost($host, [
                 PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
                 PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
                 PDO::ATTR_EMULATE_PREPARES => false,
-            ]
+            ])
         );
         return $this->pdo;
     }

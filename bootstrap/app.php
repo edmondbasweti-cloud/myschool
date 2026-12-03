@@ -16,8 +16,8 @@ use E2060\Security\ProductionEnvironmentValidator;
 use E2060\Services\SchoolInformationService;
 use Dotenv\Dotenv;
 
-// Load private deployment settings before applying non-secret config defaults.
-Dotenv::createUnsafeImmutable(BASE_PATH)->safeLoad();
+// Load local overrides before private deployment settings and non-secret defaults.
+Dotenv::createUnsafeImmutable(BASE_PATH, ['.env.local', '.env'], false)->safeLoad();
 
 // config.php is intentionally excluded from deployments; .env is sufficient there.
 $_environmentOverrides = $_ENV;
@@ -51,6 +51,13 @@ if (!$isProduction && ($_ENV['APP_DEBUG'] ?? 'false') === 'true') {
 
 ProductionEnvironmentValidator::validate($_ENV);
 
+$_databaseName = trim((string)($_ENV['DB_DATABASE'] ?? ''));
+$_registryDatabaseName = trim((string)($_ENV['REGISTRY_DB_NAME'] ?? ''));
+if ($_registryDatabaseName !== '' && $_registryDatabaseName !== $_databaseName) {
+    throw new RuntimeException('REGISTRY_DB_NAME must match DB_DATABASE in single-database mode.');
+}
+unset($_databaseName, $_registryDatabaseName);
+
 // Set default timezone
 date_default_timezone_set($_ENV['APP_TIMEZONE'] ?? 'UTC');
 
@@ -64,11 +71,11 @@ $container = new Container();
 // ----------------------------------------------------------------
 $container->singleton(TenantManager::class, function () {
     return new TenantManager([
-        'host'        => $_ENV['REGISTRY_DB_HOST']     ?? $_ENV['DB_HOST']     ?? 'localhost',
-        'port'        => (int)($_ENV['REGISTRY_DB_PORT'] ?? $_ENV['DB_PORT']   ?? 3306),
-        'database'    => $_ENV['REGISTRY_DB_NAME']     ?? 'ebas_registry',
-        'username'    => $_ENV['REGISTRY_DB_USERNAME'] ?? $_ENV['DB_USERNAME'] ?? 'root',
-        'password'    => $_ENV['REGISTRY_DB_PASSWORD'] ?? $_ENV['DB_PASSWORD'] ?? '',
+        'host'        => $_ENV['DB_HOST'] ?? 'localhost',
+        'port'        => (int)($_ENV['DB_PORT'] ?? 3306),
+        'database'    => $_ENV['DB_DATABASE'] ?? 'e2060_school',
+        'username'    => $_ENV['DB_USERNAME'] ?? 'root',
+        'password'    => $_ENV['DB_PASSWORD'] ?? '',
         'saas_base_domain' => $_ENV['SAAS_BASE_DOMAIN'] ?? '',
     ]);
 });
@@ -123,7 +130,7 @@ $container->singleton(Logger::class, function (Container $c) {
 });
 
 // ----------------------------------------------------------------
-// Database — starts with the default DB; TenantMiddleware switches it
+// Database — single shared database, tenant isolation via tenant_id
 // ----------------------------------------------------------------
 $container->singleton(Database::class, function (Container $c) {
     $config = $c->get(Config::class);

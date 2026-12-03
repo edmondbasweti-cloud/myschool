@@ -1,27 +1,48 @@
 Options -Indexes
 DirectoryIndex index.php
 
+# Block sensitive files at root level
+<FilesMatch "^(config\.php|composer\.(json|lock)|phpunit\.xml)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
-    RewriteRule ^(?:repositories|myschool)(?:/|$) - [NC,F,L]
-    RewriteRule ^public/.*\.php$ - [NC,F,L]
-    RewriteRule ^public/storage/uploads/teachers(?:/|$) - [NC,F,L]
-    RewriteRule ^(?:.*/)?(?:\.env|config\.php|composer\.(?:json|lock)|phpunit\.xml)$ - [NC,F,L]
+    # Block direct PHP execution inside public/ subdirectory (except index.php)
+    RewriteRule ^public/(?!index\.php).+\.php$ - [NC,F,L]
 
+    # Block direct access to teacher photos — must go through app
+    RewriteRule ^public/storage/uploads/teachers(?:/|$) - [NC,F,L]
+
+    # Block sensitive paths
+    RewriteRule ^(?:.*/)?(?:config\.php|composer\.(?:json|lock)|phpunit\.xml|\.env(?:\..*)?|\.git(?:/|$))$ - [NC,F,L]
+
+    # Allow Let's Encrypt ACME challenges through
     RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/ [NC]
+
+    # Force HTTPS
     RewriteCond %{HTTPS} off
     RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
 
-    RewriteRule ^storage/uploads/teachers(?:/|$) index.php [END,NC]
+    # Teacher photo route — pass through app
+    RewriteRule ^storage/uploads/teachers(?:/|$) public/index.php [END,NC]
 
+    # Serve real static files directly from public/
     RewriteCond %{REQUEST_URI} !^/public/ [NC]
     RewriteCond %{DOCUMENT_ROOT}/public%{REQUEST_URI} -f
     RewriteRule ^(.+)$ public/$1 [END]
 
+    # Pass everything else to the app
     RewriteCond %{REQUEST_FILENAME} -f [OR]
     RewriteCond %{REQUEST_FILENAME} -d
     RewriteRule ^ - [L]
 
-    RewriteRule ^ index.php [END]
+    RewriteRule ^ public/index.php [END]
 </IfModule>

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace E2060\Controllers;
 
 use E2060\Core\Database;
+use E2060\Core\TenantManager;
 use E2060\Services\AuthService;
 use E2060\Services\ExcelExportService;
 use E2060\Services\PdfExportService;
@@ -22,8 +23,14 @@ class TransportController extends Controller
         private PermissionService $permissions,
         private ExcelExportService $excel,
         private PdfExportService $pdf,
-        private SmsService $sms
+        private SmsService $sms,
+        private TenantManager $tenantManager
     ) {
+    }
+
+    private function tenantId(): int
+    {
+        return $this->tenantManager->tenantId();
     }
 
     public function index(): string
@@ -55,15 +62,15 @@ class TransportController extends Controller
             ? $this->db->query(
                 "SELECT u.id,u.first_name,u.last_name,u.email,r.name AS role_name
                  FROM users u
-                 JOIN roles r ON r.id=u.role_id
-                 WHERE u.is_active=1 AND u.deleted_at IS NULL
+                 JOIN roles r ON r.id=u.role_id AND (r.tenant_id=u.tenant_id OR r.tenant_id IS NULL)
+                 WHERE u.tenant_id=? AND u.is_active=1 AND u.deleted_at IS NULL
                    AND LOWER(r.name) NOT IN ('student','parent')
                    AND NOT EXISTS (
                        SELECT 1 FROM transport_staff linked
-                       WHERE linked.user_id=u.id AND linked.id<>?
+                       WHERE linked.user_id=u.id AND linked.tenant_id=u.tenant_id AND linked.id<>?
                    )
                  ORDER BY u.last_name,u.first_name",
-                [$editStaffId]
+                [$this->tenantId(), $editStaffId]
             )
             : [];
         $tripId = max(0, (int)($_GET['trip_id'] ?? 0));
@@ -71,11 +78,11 @@ class TransportController extends Controller
             "SELECT t.*,v.registration_number,r.name AS route_name,
                     CONCAT(d.first_name,' ',d.last_name) AS driver_name
              FROM transport_trips t
-             JOIN transport_vehicles v ON v.id=t.vehicle_id
-             JOIN transport_routes r ON r.id=t.route_id
-             JOIN transport_staff d ON d.id=t.driver_id
-             WHERE t.id=?",
-            [$tripId]
+             JOIN transport_vehicles v ON v.id=t.vehicle_id AND v.tenant_id=t.tenant_id
+             JOIN transport_routes r ON r.id=t.route_id AND r.tenant_id=t.tenant_id
+             JOIN transport_staff d ON d.id=t.driver_id AND d.tenant_id=t.tenant_id
+             WHERE t.id=? AND t.tenant_id=?",
+            [$tripId, $this->tenantId()]
         ) : null;
         $data['trip'] = $trip;
         $data['tripAttendance'] = $trip
@@ -189,8 +196,8 @@ class TransportController extends Controller
         }
         $documentId = max(0, (int)($_GET['id'] ?? 0));
         $document = $this->db->queryOne(
-            'SELECT file_name,file_path FROM transport_vehicle_documents WHERE id=?',
-            [$documentId]
+            'SELECT file_name,file_path FROM transport_vehicle_documents WHERE id=? AND tenant_id=?',
+            [$documentId, $this->tenantId()]
         );
         if (!$document || !preg_match('/^[a-f0-9]{32}\.(pdf|jpg|png|webp)$/', (string)$document['file_path'])) {
             http_response_code(404);
@@ -365,13 +372,13 @@ class TransportController extends Controller
         $recipients = $this->db->query(
             "SELECT DISTINCT s.guardian_phone,s.father_phone,s.mother_phone
              FROM transport_student_allocations a
-             JOIN students s ON s.id=a.student_id
-             JOIN transport_vehicles v ON v.id=a.vehicle_id
-             WHERE {$filter} AND a.status='Active' AND a.start_date<=CURDATE()
+             JOIN students s ON s.id=a.student_id AND s.tenant_id=a.tenant_id
+             JOIN transport_vehicles v ON v.id=a.vehicle_id AND v.tenant_id=a.tenant_id
+             WHERE a.tenant_id=? AND {$filter} AND a.status='Active' AND a.start_date<=CURDATE()
                AND (a.end_date IS NULL OR a.end_date>=CURDATE())
                AND s.status='Active' AND s.is_active=1 AND s.deleted_at IS NULL
                AND (NULLIF(s.guardian_phone,'') IS NOT NULL OR NULLIF(s.father_phone,'') IS NOT NULL OR NULLIF(s.mother_phone,'') IS NOT NULL)",
-            [$targetId]
+            [$this->tenantId(), $targetId]
         );
         $phones = [];
         foreach ($recipients as $recipient) {
@@ -402,8 +409,9 @@ class TransportController extends Controller
             ? $this->db->query(
                 "SELECT id,staff_type,first_name,last_name
                  FROM transport_staff
-                 WHERE staff_type IN ('Driver','Conductor') AND status='Active'
+                 WHERE tenant_id=? AND staff_type IN ('Driver','Conductor') AND status='Active'
                  ORDER BY staff_type,last_name,first_name"
+                , [$this->tenantId()]
             )
             : [];
         $previewError = null;
@@ -412,8 +420,8 @@ class TransportController extends Controller
             $staff = $this->db->queryOne(
                 "SELECT id,staff_type,first_name,last_name
                  FROM transport_staff
-                 WHERE id=? AND staff_type IN ('Driver','Conductor') AND status='Active'",
-                [$selectedStaffId]
+                 WHERE id=? AND tenant_id=? AND staff_type IN ('Driver','Conductor') AND status='Active'",
+                [$selectedStaffId, $this->tenantId()]
             );
             if (!$staff) {
                 $previewError = 'That profile is not active or no longer exists. Choose an active driver or conductor.';
@@ -423,8 +431,8 @@ class TransportController extends Controller
         } else {
             $staff = $this->db->queryOne(
                 "SELECT id,staff_type,first_name,last_name
-                 FROM transport_staff WHERE user_id=? AND staff_type IN ('Driver','Conductor') AND status='Active'",
-                [$user['id']]
+                 FROM transport_staff WHERE user_id=? AND tenant_id=? AND staff_type IN ('Driver','Conductor') AND status='Active'",
+                [$user['id'], $this->tenantId()]
             );
         }
         if (!$staff) {
@@ -449,18 +457,18 @@ class TransportController extends Controller
             "SELECT t.id,t.trip_date,t.shift,t.status,t.started_at,t.completed_at,
                     t.vehicle_id,t.route_id,v.registration_number,r.name AS route_name
              FROM transport_trips t
-             JOIN transport_vehicles v ON v.id=t.vehicle_id
-             JOIN transport_routes r ON r.id=t.route_id
-             WHERE (t.driver_id=? OR t.conductor_id=?) AND t.trip_date>=DATE_SUB(CURDATE(), INTERVAL 7 DAY)
+             JOIN transport_vehicles v ON v.id=t.vehicle_id AND v.tenant_id=t.tenant_id
+             JOIN transport_routes r ON r.id=t.route_id AND r.tenant_id=t.tenant_id
+             WHERE t.tenant_id=? AND (t.driver_id=? OR t.conductor_id=?) AND t.trip_date>=DATE_SUB(CURDATE(), INTERVAL 7 DAY)
              ORDER BY t.trip_date DESC,t.id DESC LIMIT 20",
-            [$staff['id'], $staff['id']]
+            [$this->tenantId(), $staff['id'], $staff['id']]
         );
         foreach ($trips as &$trip) {
             $trip['stops'] = $this->db->query(
                 'SELECT stop_order,name,address,morning_pickup_time,morning_dropoff_time,
                         afternoon_pickup_time,afternoon_dropoff_time
-                 FROM transport_route_stops WHERE route_id=? ORDER BY stop_order',
-                [$trip['route_id']]
+                 FROM transport_route_stops WHERE route_id=? AND tenant_id=? ORDER BY stop_order',
+                [$trip['route_id'], $this->tenantId()]
             );
             $trip['attendance'] = $this->transport->tripAttendance(
                 (int)$trip['id'],
@@ -572,12 +580,12 @@ class TransportController extends Controller
         $user = $this->auth->getCurrentUser();
         $staff = $user ? $this->db->queryOne(
             "SELECT id FROM transport_staff
-             WHERE user_id=? AND staff_type IN ('Driver','Conductor') AND status='Active'",
-            [$user['id']]
+             WHERE user_id=? AND tenant_id=? AND staff_type IN ('Driver','Conductor') AND status='Active'",
+            [$user['id'], $this->tenantId()]
         ) : null;
         if (!$staff || !$this->db->queryOne(
-            'SELECT id FROM transport_trips WHERE id=? AND (driver_id=? OR conductor_id=?)',
-            [$tripId, $staff['id'], $staff['id']]
+            'SELECT id FROM transport_trips WHERE id=? AND tenant_id=? AND (driver_id=? OR conductor_id=?)',
+            [$tripId, $this->tenantId(), $staff['id'], $staff['id']]
         )) {
             throw new RuntimeException('You can only manage trips assigned to your transport staff profile.');
         }

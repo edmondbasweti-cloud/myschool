@@ -6,22 +6,24 @@ namespace E2060\Services;
 
 use DateTimeImmutable;
 use E2060\Core\Database;
+use E2060\Core\TenantManager;
 use RuntimeException;
 use Throwable;
 
 class FinanceService
 {
-    public function __construct(private Database $db)
+    public function __construct(private Database $db, private TenantManager $tenantManager)
     {
     }
 
     public function createFeeStructure(array $data, int $userId): array
     {
         return $this->transaction(function () use ($data, $userId): array {
+            $tenantId = $this->tenantManager->tenantId();
             $this->db->execute(
-                'INSERT INTO fee_structures (name, grade_id, amount, term, academic_year, fee_type, is_active)
-                 VALUES (?, ?, ?, ?, ?, ?, 1)',
-                [$data['name'], $data['grade_id'], $this->decimal($this->amountCents($data['amount'])), $data['term'], $data['academic_year'], $data['fee_type']]
+                'INSERT INTO fee_structures (tenant_id, name, grade_id, amount, term, academic_year, fee_type, is_active)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, 1)',
+                [$tenantId, $data['name'], $data['grade_id'], $this->decimal($this->amountCents($data['amount'])), $data['term'], $data['academic_year'], $data['fee_type']]
             );
             $feeId = (int)$this->db->lastInsertId();
 
@@ -39,12 +41,12 @@ class FinanceService
                  FROM students s
                  LEFT JOIN finance_student_category_assignments a ON a.student_id=s.id
                  LEFT JOIN finance_fee_structure_targets t ON t.fee_structure_id=?
-                 WHERE s.status='Active' AND s.is_active=1 AND s.deleted_at IS NULL
+                 WHERE s.tenant_id=? AND s.status='Active' AND s.is_active=1 AND s.deleted_at IS NULL
                    AND (? IS NULL OR s.grade_id=?)
                    AND (t.stream_id IS NULL OR t.stream_id=s.stream_id)
                    AND (t.category_id IS NULL OR t.category_id=a.category_id)
                  ORDER BY s.id",
-                [$feeId, $data['grade_id'], $data['grade_id']]
+                [$feeId, $tenantId, $data['grade_id'], $data['grade_id']]
             );
 
             $invoiceIds = [];
@@ -76,11 +78,12 @@ class FinanceService
         }
 
         return $this->transaction(function () use ($studentId, $amountCents, $description, $academicYear, $term, $userId): array {
+            $tenantId = $this->tenantManager->tenantId();
             $student = $this->db->queryOne(
                 "SELECT id FROM students
-                 WHERE id=? AND status='Active' AND is_active=1 AND deleted_at IS NULL
+                 WHERE id=? AND tenant_id=? AND status='Active' AND is_active=1 AND deleted_at IS NULL
                  FOR UPDATE",
-                [$studentId]
+                [$studentId, $tenantId]
             );
             if (!$student) {
                 throw new RuntimeException('Transport fees can only be billed to an active student.');
@@ -88,17 +91,17 @@ class FinanceService
 
             $invoice = $this->db->queryOne(
                 "SELECT id FROM invoices
-                 WHERE student_id=? AND academic_year=? AND term=?
+                 WHERE student_id=? AND tenant_id=? AND academic_year=? AND term=?
                    AND status IN ('Unpaid','Partial','Partially Paid','Overdue')
                  ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE",
-                [$studentId, $academicYear, $term]
+                [$studentId, $tenantId, $academicYear, $term]
             );
             if (!$invoice) {
                 $this->db->execute(
                     "INSERT INTO invoices
-                        (invoice_number, student_id, academic_year, term, total_amount, paid_amount, status, created_by)
-                     VALUES (?, ?, ?, ?, 0, 0, 'Unpaid', ?)",
-                    [$this->newInvoiceNumber(), $studentId, $academicYear, $term, $userId]
+                        (tenant_id, invoice_number, student_id, academic_year, term, total_amount, paid_amount, status, created_by)
+                     VALUES (?, ?, ?, ?, ?, 0, 0, 'Unpaid', ?)",
+                    [$tenantId, $this->newInvoiceNumber(), $studentId, $academicYear, $term, $userId]
                 );
                 $invoiceId = (int)$this->db->lastInsertId();
                 $this->audit($userId, 'Invoice', $invoiceId, 'Created', null, [
@@ -113,8 +116,8 @@ class FinanceService
 
             $amountValue = $this->decimal($amountCents);
             $this->db->execute(
-                'INSERT INTO invoice_items (invoice_id, description, amount) VALUES (?, ?, ?)',
-                [$invoiceId, $description, $amountValue]
+                'INSERT INTO invoice_items (tenant_id, invoice_id, description, amount) VALUES (?, ?, ?, ?)',
+                [$tenantId, $invoiceId, $description, $amountValue]
             );
             $itemId = (int)$this->db->lastInsertId();
             $this->postJournal('InvoiceItem', $itemId, 'Original', date('Y-m-d'), $description, $userId, [
@@ -122,8 +125,8 @@ class FinanceService
                 ['code' => '4000', 'debit' => '0.00', 'credit' => $amountValue],
             ]);
             $this->db->execute(
-                'UPDATE invoices SET total_amount=total_amount+? WHERE id=?',
-                [$amountValue, $invoiceId]
+                'UPDATE invoices SET total_amount=total_amount+? WHERE id=? AND tenant_id=?',
+                [$amountValue, $invoiceId, $tenantId]
             );
             $this->audit($userId, 'InvoiceItem', $itemId, 'Billed', null, [
                 'invoice_id' => $invoiceId,
@@ -162,9 +165,10 @@ class FinanceService
 
     public function assignStudentCategory(int $studentId, int $categoryId, int $userId): void
     {
+        $tenantId = $this->tenantManager->tenantId();
         $student = $this->db->queryOne(
-            'SELECT id FROM students WHERE id=? AND deleted_at IS NULL',
-            [$studentId]
+            'SELECT id FROM students WHERE id=? AND tenant_id=? AND deleted_at IS NULL',
+            [$studentId, $tenantId]
         );
         $category = $this->db->queryOne(
             'SELECT id, name FROM finance_student_categories WHERE id=? AND is_active=1',
@@ -366,17 +370,18 @@ class FinanceService
                 throw new RuntimeException('Select an active votehead for the expense.');
             }
             if ($reference !== '' && $this->db->queryOne(
-                'SELECT id FROM expenses WHERE reference_number=?',
-                [$reference]
+                'SELECT id FROM expenses WHERE reference_number=? AND tenant_id=?',
+                [$reference, $this->tenantManager->tenantId()]
             )) {
                 throw new RuntimeException('That expense reference has already been recorded.');
             }
             $this->db->execute(
                 "INSERT INTO expenses
-                    (title, category, amount, expense_date, description, votehead_id, vendor,
+                    (tenant_id, title, category, amount, expense_date, description, votehead_id, vendor,
                      reference_number, payment_method, status, created_by, payroll_run_id)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Posted', ?, ?)",
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Posted', ?, ?)",
                 [
+                    $this->tenantManager->tenantId(),
                     $title,
                     $category,
                     $this->decimal($amountCents),
@@ -417,15 +422,15 @@ class FinanceService
         }
         $this->transaction(function () use ($expenseId, $reason, $userId): void {
             $expense = $this->db->queryOne(
-                'SELECT id, title, amount, status FROM expenses WHERE id=? FOR UPDATE',
-                [$expenseId]
+                'SELECT id, title, amount, status FROM expenses WHERE id=? AND tenant_id=? FOR UPDATE',
+                [$expenseId, $this->tenantManager->tenantId()]
             );
             if (!$expense || $expense['status'] !== 'Posted') {
                 throw new RuntimeException('Only a posted expense can be reversed.');
             }
             $this->db->execute(
-                "UPDATE expenses SET status='Reversed', reversed_by=?, reversed_at=NOW(), reversal_reason=? WHERE id=?",
-                [$userId, $reason, $expenseId]
+                "UPDATE expenses SET status='Reversed', reversed_by=?, reversed_at=NOW(), reversal_reason=? WHERE id=? AND tenant_id=?",
+                [$userId, $reason, $expenseId, $this->tenantManager->tenantId()]
             );
             $this->reverseJournal('Expense', $expenseId, $userId, 'Reversal of expense: ' . $expense['title']);
             $this->audit(
@@ -443,8 +448,8 @@ class FinanceService
     {
         $studentsSql = "SELECT s.id FROM students s
                         LEFT JOIN finance_student_category_assignments a ON a.student_id=s.id
-                        WHERE s.status='Active' AND s.is_active=1 AND s.deleted_at IS NULL";
-        $params = [];
+                        WHERE s.tenant_id=? AND s.status='Active' AND s.is_active=1 AND s.deleted_at IS NULL";
+        $params = [$this->tenantManager->tenantId()];
         if (!empty($filters['student_id'])) {
             $studentsSql .= ' AND s.id=?';
             $params[] = (int)$filters['student_id'];
@@ -465,8 +470,8 @@ class FinanceService
         $students = $this->db->query($studentsSql, $params);
 
         $feeStructures = $this->db->query(
-            'SELECT id FROM fee_structures WHERE is_active=1 AND academic_year=? AND term=? ORDER BY id',
-            [$filters['academic_year'], $filters['term']]
+            'SELECT id FROM fee_structures WHERE tenant_id=? AND is_active=1 AND academic_year=? AND term=? ORDER BY id',
+            [$this->tenantManager->tenantId(), $filters['academic_year'], $filters['term']]
         );
         if (!$feeStructures || !$students) {
             return ['invoice_ids' => [], 'student_count' => count($students)];
@@ -495,8 +500,8 @@ class FinanceService
         $month = (int)$now->format('n');
         $term = $month <= 4 ? 1 : ($month <= 8 ? 2 : 3);
         $feeStructures = $this->db->query(
-            'SELECT id FROM fee_structures WHERE is_active=1 AND academic_year=? AND term=? ORDER BY id',
-            [$academicYear, $term]
+            'SELECT id FROM fee_structures WHERE tenant_id=? AND is_active=1 AND academic_year=? AND term=? ORDER BY id',
+            [$this->tenantManager->tenantId(), $academicYear, $term]
         );
         if ($feeStructures) {
             $this->billStudent(
@@ -515,9 +520,10 @@ class FinanceService
         }
 
         return $this->transaction(function () use ($studentId, $academicYear, $cents, $userId): int {
+            $tenantId = $this->tenantManager->tenantId();
             $student = $this->db->queryOne(
-                "SELECT id FROM students WHERE id=? AND deleted_at IS NULL",
-                [$studentId]
+                "SELECT id FROM students WHERE id=? AND tenant_id=? AND deleted_at IS NULL",
+                [$studentId, $tenantId]
             );
             if (!$student) {
                 throw new RuntimeException('The selected student was not found.');
@@ -532,14 +538,14 @@ class FinanceService
             $invoiceNumber = $this->newInvoiceNumber();
             $amountValue = $this->decimal($cents);
             $this->db->execute(
-                "INSERT INTO invoices (invoice_number, student_id, academic_year, term, total_amount, paid_amount, status, notes, created_by)
-                 VALUES (?, ?, ?, 1, ?, 0, 'Unpaid', 'Opening balance carried forward', ?)",
-                [$invoiceNumber, $studentId, $academicYear, $amountValue, $userId]
+                "INSERT INTO invoices (tenant_id, invoice_number, student_id, academic_year, term, total_amount, paid_amount, status, notes, created_by)
+                 VALUES (?, ?, ?, ?, 1, ?, 0, 'Unpaid', 'Opening balance carried forward', ?)",
+                [$tenantId, $invoiceNumber, $studentId, $academicYear, $amountValue, $userId]
             );
             $invoiceId = (int)$this->db->lastInsertId();
             $this->db->execute(
-                'INSERT INTO invoice_items (invoice_id, description, amount) VALUES (?, ?, ?)',
-                [$invoiceId, 'Opening balance carried forward', $amountValue]
+                'INSERT INTO invoice_items (tenant_id, invoice_id, description, amount) VALUES (?, ?, ?, ?)',
+                [$tenantId, $invoiceId, 'Opening balance carried forward', $amountValue]
             );
             $openingItemId = (int)$this->db->lastInsertId();
             $this->postJournal('OpeningBalance', $openingItemId, 'Original', date('Y-m-d'), 'Opening student balance', $userId, [
@@ -591,8 +597,8 @@ class FinanceService
 
         return $this->transaction(function () use ($invoiceId, $data, $userId, $amountCents, $paymentDate, $method, $reference, $normalizedReference, $notes, $approveImmediately, $applyAvailableCredit, $sharedReference): int {
             $invoice = $this->db->queryOne(
-                'SELECT id, student_id, balance, status FROM invoices WHERE id=? FOR UPDATE',
-                [$invoiceId]
+                'SELECT id, tenant_id, student_id, balance, status FROM invoices WHERE id=? AND tenant_id=? FOR UPDATE',
+                [$invoiceId, $this->tenantManager->tenantId()]
             );
             if (!$invoice || $invoice['status'] === 'Cancelled') {
                 throw new RuntimeException('Payments cannot be recorded for a missing or cancelled invoice.');
@@ -604,7 +610,8 @@ class FinanceService
                 throw new RuntimeException('That payment reference has already been recorded.');
             }
             if (!$sharedReference && $normalizedReference !== null && $this->db->queryOne(
-                'SELECT id FROM finance_payment_batches WHERE normalized_reference=?', [$normalizedReference]
+                'SELECT id FROM finance_payment_batches WHERE normalized_reference=? AND tenant_id=?',
+                [$normalizedReference, $this->tenantManager->tenantId()]
             )) throw new RuntimeException('That payment reference has already been recorded.');
 
             $allocations = $data['allocations'] ?? [];
@@ -626,8 +633,8 @@ class FinanceService
                     throw new RuntimeException('An allocation references an invalid fee item.');
                 }
                 $item = $this->db->queryOne(
-                    'SELECT id, amount FROM invoice_items WHERE id=? AND invoice_id=?',
-                    [$itemId, $invoiceId]
+                    'SELECT id, amount FROM invoice_items WHERE id=? AND invoice_id=? AND tenant_id=?',
+                    [$itemId, $invoiceId, $this->tenantManager->tenantId()]
                 );
                 if (!$item || $this->availableItemCents((int)$itemId, $item['amount']) < $itemCents) {
                     throw new RuntimeException('An allocation references a fee item outside this invoice.');
@@ -640,9 +647,10 @@ class FinanceService
             }
 
             $this->db->execute(
-                "INSERT INTO payments (receipt_number, invoice_id, student_id, amount, payment_method, reference_number, payment_date, notes, received_by)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO payments (tenant_id, receipt_number, invoice_id, student_id, amount, payment_method, reference_number, payment_date, notes, received_by)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [
+                    $this->tenantManager->tenantId(),
                     'PENDING-' . strtoupper(bin2hex(random_bytes(6))),
                     $invoiceId,
                     $invoice['student_id'],
@@ -719,14 +727,15 @@ class FinanceService
         }
 
         return $this->transaction(function () use ($validated, $reference, $normalizedReference, $paymentDate, $chequeCents, $notes, $userId): array {
+            $tenantId = $this->tenantManager->tenantId();
             if ($this->db->queryOne('SELECT payment_id FROM finance_payment_references WHERE normalized_reference=? FOR UPDATE', [$normalizedReference])
-                || $this->db->queryOne('SELECT id FROM finance_payment_batches WHERE normalized_reference=? FOR UPDATE', [$normalizedReference])) {
+                || $this->db->queryOne('SELECT id FROM finance_payment_batches WHERE normalized_reference=? AND tenant_id=? FOR UPDATE', [$normalizedReference, $tenantId])) {
                 throw new RuntimeException('That cheque number has already been recorded. Check payment history before trying again.');
             }
             $this->db->execute(
-                "INSERT INTO finance_payment_batches (reference_number, normalized_reference, payment_date, total_amount, notes, recorded_by)
-                 VALUES (?, ?, ?, ?, ?, ?)",
-                [$reference, $normalizedReference, $paymentDate, $this->decimal($chequeCents), $notes === '' ? null : $notes, $userId]
+                "INSERT INTO finance_payment_batches (tenant_id, reference_number, normalized_reference, payment_date, total_amount, notes, recorded_by)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [$tenantId, $reference, $normalizedReference, $paymentDate, $this->decimal($chequeCents), $notes === '' ? null : $notes, $userId]
             );
             $batchId = (int)$this->db->lastInsertId();
             $paymentIds = [];
@@ -735,16 +744,16 @@ class FinanceService
 
             foreach ($validated as $studentId => $studentAmountCents) {
                 $student = $this->db->queryOne(
-                    "SELECT id FROM students WHERE id=? AND status='Active' AND is_active=1 AND deleted_at IS NULL FOR UPDATE",
-                    [$studentId]
+                    "SELECT id FROM students WHERE id=? AND tenant_id=? AND status='Active' AND is_active=1 AND deleted_at IS NULL FOR UPDATE",
+                    [$studentId, $tenantId]
                 );
                 if (!$student) throw new RuntimeException('One selected student is no longer active. Refresh the student list and try again.');
 
                 $invoices = $this->db->query(
                     "SELECT id, balance FROM invoices
-                     WHERE student_id=? AND balance>0 AND status NOT IN ('Cancelled','Waived')
+                     WHERE student_id=? AND tenant_id=? AND balance>0 AND status NOT IN ('Cancelled','Waived')
                      ORDER BY (due_date IS NULL), due_date, created_at, id FOR UPDATE",
-                    [$studentId]
+                    [$studentId, $tenantId]
                 );
                 $outstandingCents = array_sum(array_map(fn(array $invoice): int => $this->amountCents($invoice['balance']), $invoices));
                 if ($studentAmountCents > $outstandingCents) {
@@ -810,8 +819,8 @@ class FinanceService
             $payment = $this->db->queryOne(
                 'SELECT p.*, r.status AS review_status, r.requested_by
                  FROM payments p JOIN finance_payment_reviews r ON r.payment_id=p.id
-                 WHERE p.id=? FOR UPDATE',
-                [$paymentId]
+                 WHERE p.id=? AND p.tenant_id=? FOR UPDATE',
+                [$paymentId, $this->tenantManager->tenantId()]
             );
             if (!$payment || $payment['review_status'] !== 'Pending') {
                 throw new RuntimeException('This payment is no longer awaiting approval.');
@@ -834,8 +843,8 @@ class FinanceService
             }
 
             $invoice = $this->db->queryOne(
-                'SELECT id, student_id, balance, paid_amount, total_amount, status FROM invoices WHERE id=? FOR UPDATE',
-                [$payment['invoice_id']]
+                'SELECT id, student_id, balance, paid_amount, total_amount, status FROM invoices WHERE id=? AND tenant_id=? FOR UPDATE',
+                [$payment['invoice_id'], $this->tenantManager->tenantId()]
             );
             if (!$invoice || $invoice['status'] === 'Cancelled') {
                 throw new RuntimeException('The payment invoice is no longer available for approval.');
@@ -853,8 +862,8 @@ class FinanceService
                         continue;
                     }
                     $item = $this->db->queryOne(
-                        'SELECT id, amount FROM invoice_items WHERE id=? AND invoice_id=?',
-                        [$request['invoice_item_id'], $invoice['id']]
+                        'SELECT id, amount FROM invoice_items WHERE id=? AND invoice_id=? AND tenant_id=?',
+                        [$request['invoice_item_id'], $invoice['id'], $this->tenantManager->tenantId()]
                     );
                     if (!$item || $this->availableItemCents((int)$request['invoice_item_id'], $item['amount']) < $this->amountCents($request['amount'])) {
                         throw new RuntimeException('A requested allocation no longer belongs to this invoice.');
@@ -864,8 +873,8 @@ class FinanceService
             } else {
                 $remaining = min($this->amountCents($payment['amount']), $this->amountCents($invoice['balance']));
                 $items = $this->db->query(
-                    'SELECT id, amount FROM invoice_items WHERE invoice_id=? AND amount>0 ORDER BY id FOR UPDATE',
-                    [$invoice['id']]
+                    'SELECT id, amount FROM invoice_items WHERE invoice_id=? AND tenant_id=? AND amount>0 ORDER BY id FOR UPDATE',
+                    [$invoice['id'], $this->tenantManager->tenantId()]
                 );
                 foreach ($items as $item) {
                     if ($remaining <= 0) {
@@ -896,12 +905,12 @@ class FinanceService
             $creditCents = $this->amountCents($payment['amount']) - $allocatedCents;
             if ($allocatedCents > 0) {
                 $this->db->execute(
-                    'UPDATE invoices SET paid_amount=paid_amount+? WHERE id=?',
-                    [$this->decimal($allocatedCents), $invoice['id']]
+                    'UPDATE invoices SET paid_amount=paid_amount+? WHERE id=? AND tenant_id=?',
+                    [$this->decimal($allocatedCents), $invoice['id'], $this->tenantManager->tenantId()]
                 );
             }
             $receiptNumber = 'RCP-' . date('Ymd') . '-' . str_pad((string)$paymentId, 6, '0', STR_PAD_LEFT);
-            $this->db->execute('UPDATE payments SET receipt_number=? WHERE id=?', [$receiptNumber, $paymentId]);
+            $this->db->execute('UPDATE payments SET receipt_number=? WHERE id=? AND tenant_id=?', [$receiptNumber, $paymentId, $this->tenantManager->tenantId()]);
             $this->db->execute(
                 "UPDATE finance_payment_reviews
                  SET status='Approved', decision_by=?, decision_at=NOW(), decision_notes=?
@@ -962,8 +971,8 @@ class FinanceService
             $payment = $this->db->queryOne(
                 'SELECT p.*, r.status AS review_status, r.requested_by
                  FROM payments p JOIN finance_payment_reviews r ON r.payment_id=p.id
-                 WHERE p.id=? FOR UPDATE',
-                [$paymentId]
+                 WHERE p.id=? AND p.tenant_id=? FOR UPDATE',
+                [$paymentId, $this->tenantManager->tenantId()]
             );
             if (!$payment || $payment['review_status'] !== 'Approved') {
                 throw new RuntimeException('Only approved payments can be reversed.');
@@ -981,8 +990,8 @@ class FinanceService
             }
 
             $invoice = $this->db->queryOne(
-                'SELECT id, paid_amount FROM invoices WHERE id=? FOR UPDATE',
-                [$payment['invoice_id']]
+                'SELECT id, paid_amount FROM invoices WHERE id=? AND tenant_id=? FOR UPDATE',
+                [$payment['invoice_id'], $this->tenantManager->tenantId()]
             );
             $allocations = $this->db->query(
                 'SELECT COALESCE(SUM(amount),0) AS total FROM finance_payment_allocations WHERE payment_id=?',
@@ -994,8 +1003,8 @@ class FinanceService
             }
             if ($allocatedCents > 0) {
                 $this->db->execute(
-                    'UPDATE invoices SET paid_amount=paid_amount-? WHERE id=?',
-                    [$this->decimal($allocatedCents), $invoice['id']]
+                    'UPDATE invoices SET paid_amount=paid_amount-? WHERE id=? AND tenant_id=?',
+                    [$this->decimal($allocatedCents), $invoice['id'], $this->tenantManager->tenantId()]
                 );
             }
             $this->reverseActivePaymentJournal(
@@ -1034,8 +1043,11 @@ class FinanceService
     private function reverseCreditApplications(int $creditId, int $userId, string $reason): void
     {
         $credit = $this->db->queryOne(
-            'SELECT id, applied_amount FROM finance_student_credits WHERE id=? FOR UPDATE',
-            [$creditId]
+            'SELECT c.id, c.student_id, c.applied_amount
+             FROM finance_student_credits c
+             JOIN students s ON s.id=c.student_id AND s.tenant_id=?
+             WHERE c.id=? FOR UPDATE',
+            [$this->tenantManager->tenantId(), $creditId]
         );
         if (!$credit) {
             return;
@@ -1048,10 +1060,11 @@ class FinanceService
         $applications = $this->db->query(
             'SELECT ca.id, ca.invoice_id, ca.amount, ca.applied_by, i.paid_amount
              FROM finance_credit_applications ca
-             JOIN invoices i ON i.id=ca.invoice_id
+             JOIN invoices i ON i.id=ca.invoice_id AND i.student_id=?
              WHERE ca.credit_id=?
+               AND i.tenant_id=?
              ORDER BY ca.id FOR UPDATE',
-            [$creditId]
+            [$credit['student_id'], $creditId, $this->tenantManager->tenantId()]
         );
         $applicationTotal = array_sum(array_map(
             fn(array $application): int => $this->amountCents($application['amount']),
@@ -1081,12 +1094,12 @@ class FinanceService
                 ]
             );
             $this->db->execute(
-                'DELETE FROM finance_credit_applications WHERE id=?',
-                [$application['id']]
+                'DELETE FROM finance_credit_applications WHERE id=? AND credit_id=?',
+                [$application['id'], $creditId]
             );
             $this->db->execute(
-                'UPDATE invoices SET paid_amount=paid_amount-? WHERE id=?',
-                [$this->decimal($amountCents), $application['invoice_id']]
+                'UPDATE invoices SET paid_amount=paid_amount-? WHERE id=? AND tenant_id=?',
+                [$this->decimal($amountCents), $application['invoice_id'], $this->tenantManager->tenantId()]
             );
             $this->refreshInvoiceStatus((int)$application['invoice_id']);
             $this->audit($userId, 'CreditApplication', (int)$application['id'], 'Reversed', [
@@ -1097,8 +1110,8 @@ class FinanceService
             ], ['status' => 'Reversed', 'reason' => $reason]);
         }
         $this->db->execute(
-            "UPDATE finance_student_credits SET applied_amount='0.00', status='Available' WHERE id=?",
-            [$creditId]
+            "UPDATE finance_student_credits SET applied_amount='0.00', status='Available' WHERE id=? AND student_id=?",
+            [$creditId, $credit['student_id']]
         );
     }
 
@@ -1122,13 +1135,17 @@ class FinanceService
         return $this->transaction(function () use ($paymentId, $userId, $amountCents, $paymentDate, $method, $reference, $notes, $normalizedReference): array {
             $payment = $this->db->queryOne(
                 'SELECT p.*, r.status AS approval_status FROM payments p
-                 JOIN finance_payment_reviews r ON r.payment_id=p.id WHERE p.id=? FOR UPDATE',
-                [$paymentId]
+                 JOIN finance_payment_reviews r ON r.payment_id=p.id
+                 WHERE p.id=? AND p.tenant_id=? FOR UPDATE',
+                [$paymentId, $this->tenantManager->tenantId()]
             );
             if (!$payment || !in_array($payment['approval_status'], ['Pending', 'Approved'], true)) {
                 throw new RuntimeException('Only pending or approved payments can be edited. Reversed and rejected payments are locked.');
             }
-            $invoice = $this->db->queryOne('SELECT id, status, paid_amount FROM invoices WHERE id=? FOR UPDATE', [$payment['invoice_id']]);
+            $invoice = $this->db->queryOne(
+                'SELECT id, status, paid_amount FROM invoices WHERE id=? AND tenant_id=? FOR UPDATE',
+                [$payment['invoice_id'], $this->tenantManager->tenantId()]
+            );
             if (!$invoice || $invoice['status'] === 'Cancelled') {
                 throw new RuntimeException('Payments on a cancelled or missing invoice cannot be edited.');
             }
@@ -1188,8 +1205,8 @@ class FinanceService
                 'allocations' => $allocationBefore,
             ];
             $this->db->execute(
-                'UPDATE payments SET amount=?, payment_method=?, reference_number=?, payment_date=?, notes=? WHERE id=?',
-                [$this->decimal($amountCents), $method, $reference === '' ? null : $reference, $paymentDate, $notes === '' ? null : $notes, $paymentId]
+                'UPDATE payments SET amount=?, payment_method=?, reference_number=?, payment_date=?, notes=? WHERE id=? AND tenant_id=?',
+                [$this->decimal($amountCents), $method, $reference === '' ? null : $reference, $paymentDate, $notes === '' ? null : $notes, $paymentId, $this->tenantManager->tenantId()]
             );
 
             if ($normalizedReference === null) {
@@ -1252,14 +1269,14 @@ class FinanceService
                 $activeJournal = $this->db->queryOne(
                     "SELECT j.id FROM finance_journal_entries j
                      JOIN finance_payment_edits e ON e.id=j.source_id
-                     WHERE j.source_type='PaymentEditReplacement' AND e.payment_id=?
+                     WHERE j.source_type='PaymentEditReplacement' AND e.payment_id=? AND j.tenant_id=?
                      ORDER BY j.id DESC LIMIT 1 FOR UPDATE",
-                    [$paymentId]
+                    [$paymentId, $this->tenantManager->tenantId()]
                 );
                 if (!$activeJournal) {
                     $activeJournal = $this->db->queryOne(
-                        "SELECT id FROM finance_journal_entries WHERE source_type='Payment' AND source_id=? AND entry_kind='Original' FOR UPDATE",
-                        [$paymentId]
+                        "SELECT id FROM finance_journal_entries WHERE source_type='Payment' AND source_id=? AND entry_kind='Original' AND tenant_id=? FOR UPDATE",
+                        [$paymentId, $this->tenantManager->tenantId()]
                     );
                 }
                 if ($activeJournal) {
@@ -1303,8 +1320,8 @@ class FinanceService
 
         return $this->transaction(function () use ($invoiceId, $type, $description, $amountCents, $userId): int {
             $invoice = $this->db->queryOne(
-                'SELECT id, total_amount, paid_amount, status FROM invoices WHERE id=? FOR UPDATE',
-                [$invoiceId]
+                'SELECT id, total_amount, paid_amount, status FROM invoices WHERE id=? AND tenant_id=? FOR UPDATE',
+                [$invoiceId, $this->tenantManager->tenantId()]
             );
             if (!$invoice || $invoice['status'] === 'Cancelled') {
                 throw new RuntimeException('Adjustments cannot be requested for a missing or cancelled invoice.');
@@ -1377,8 +1394,8 @@ class FinanceService
             $userId
         ): int {
             $invoice = $this->db->queryOne(
-                "SELECT id, student_id, balance FROM invoices WHERE id=? AND status<>'Cancelled' FOR UPDATE",
-                [$invoiceId]
+                "SELECT id, student_id, balance FROM invoices WHERE id=? AND tenant_id=? AND status<>'Cancelled' FOR UPDATE",
+                [$invoiceId, $this->tenantManager->tenantId()]
             );
             if (!$invoice) {
                 throw new RuntimeException('Select an active invoice for this scholarship.');
@@ -1475,15 +1492,17 @@ class FinanceService
 
         $this->transaction(function () use ($awardId, $amountCents, $description, $awardDate, $payerName, $reference, $userId): void {
             $award = $this->db->queryOne(
-                'SELECT * FROM finance_scholarship_awards WHERE id=? FOR UPDATE',
-                [$awardId]
+                'SELECT a.* FROM finance_scholarship_awards a
+                 JOIN invoices i ON i.id=a.invoice_id
+                 WHERE a.id=? AND i.tenant_id=? FOR UPDATE',
+                [$awardId, $this->tenantManager->tenantId()]
             );
             if (!$award || $award['status'] !== 'Approved') {
                 throw new RuntimeException('Only posted scholarships can be edited.');
             }
             $invoice = $this->db->queryOne(
-                'SELECT id, total_amount, paid_amount, status FROM invoices WHERE id=? FOR UPDATE',
-                [$award['invoice_id']]
+                'SELECT id, total_amount, paid_amount, status FROM invoices WHERE id=? AND tenant_id=? FOR UPDATE',
+                [$award['invoice_id'], $this->tenantManager->tenantId()]
             );
             if (!$invoice || $invoice['status'] === 'Cancelled') {
                 throw new RuntimeException('Scholarships on cancelled or missing invoices cannot be edited.');
@@ -1570,8 +1589,9 @@ class FinanceService
                     [$userId, 'Replaced by an edited scholarship award.', $adjustment['id']]
                 );
                 $this->db->execute(
-                    'INSERT INTO invoice_items (invoice_id, description, amount) VALUES (?, ?, ?)',
+                    'INSERT INTO invoice_items (tenant_id, invoice_id, description, amount) VALUES (?, ?, ?, ?)',
                     [
+                        $this->tenantManager->tenantId(),
                         $award['invoice_id'],
                         'Reversal of Scholarship: ' . $adjustment['description'],
                         $this->decimal($oldAmountCents),
@@ -1584,8 +1604,8 @@ class FinanceService
 
                 $negativeAmount = $this->decimal(-$amountCents);
                 $this->db->execute(
-                    'INSERT INTO invoice_items (invoice_id, description, amount) VALUES (?, ?, ?)',
-                    [$award['invoice_id'], 'Scholarship: ' . $description, $negativeAmount]
+                    'INSERT INTO invoice_items (tenant_id, invoice_id, description, amount) VALUES (?, ?, ?, ?)',
+                    [$this->tenantManager->tenantId(), $award['invoice_id'], 'Scholarship: ' . $description, $negativeAmount]
                 );
                 $invoiceItemId = (int)$this->db->lastInsertId();
                 $this->db->execute(
@@ -1609,8 +1629,8 @@ class FinanceService
                     ['code' => '1100', 'debit' => '0.00', 'credit' => $this->decimal($amountCents)],
                 ]);
                 $this->db->execute(
-                    'UPDATE invoices SET total_amount=? WHERE id=?',
-                    [$this->decimal($newTotalCents), $invoice['id']]
+                    'UPDATE invoices SET total_amount=? WHERE id=? AND tenant_id=?',
+                    [$this->decimal($newTotalCents), $invoice['id'], $this->tenantManager->tenantId()]
                 );
                 $this->db->execute(
                     'UPDATE finance_scholarship_awards
@@ -1646,8 +1666,10 @@ class FinanceService
 
         $this->transaction(function () use ($awardId, $userId, $reason): void {
             $award = $this->db->queryOne(
-                'SELECT * FROM finance_scholarship_awards WHERE id=? FOR UPDATE',
-                [$awardId]
+                'SELECT a.* FROM finance_scholarship_awards a
+                 JOIN invoices i ON i.id=a.invoice_id
+                 WHERE a.id=? AND i.tenant_id=? FOR UPDATE',
+                [$awardId, $this->tenantManager->tenantId()]
             );
             if (!$award || $award['status'] !== 'Approved') {
                 throw new RuntimeException('Only posted scholarships can be reversed.');
@@ -1684,8 +1706,8 @@ class FinanceService
                     [$award['adjustment_id']]
                 );
                 $invoice = $this->db->queryOne(
-                    'SELECT id, total_amount, status FROM invoices WHERE id=? FOR UPDATE',
-                    [$award['invoice_id']]
+                    'SELECT id, total_amount, status FROM invoices WHERE id=? AND tenant_id=? FOR UPDATE',
+                    [$award['invoice_id'], $this->tenantManager->tenantId()]
                 );
                 if (!$adjustment || $adjustment['status'] !== 'Approved' || !$invoice || $invoice['status'] === 'Cancelled') {
                     throw new RuntimeException('The scholarship adjustment or invoice is no longer in a reversible state.');
@@ -1698,16 +1720,17 @@ class FinanceService
                     [$userId, $reason, $adjustment['id']]
                 );
                 $this->db->execute(
-                    'INSERT INTO invoice_items (invoice_id, description, amount) VALUES (?, ?, ?)',
+                    'INSERT INTO invoice_items (tenant_id, invoice_id, description, amount) VALUES (?, ?, ?, ?)',
                     [
+                        $this->tenantManager->tenantId(),
                         $invoice['id'],
                         'Reversal of Scholarship: ' . $adjustment['description'],
                         $adjustment['amount'],
                     ]
                 );
                 $this->db->execute(
-                    'UPDATE invoices SET total_amount=total_amount+? WHERE id=?',
-                    [$adjustment['amount'], $invoice['id']]
+                    'UPDATE invoices SET total_amount=total_amount+? WHERE id=? AND tenant_id=?',
+                    [$adjustment['amount'], $invoice['id'], $this->tenantManager->tenantId()]
                 );
                 $this->db->execute(
                     "UPDATE finance_scholarship_awards
@@ -1740,8 +1763,8 @@ class FinanceService
             $adjustment = $this->db->queryOne(
                 'SELECT a.*, i.total_amount, i.paid_amount, i.status AS invoice_status
                  FROM finance_adjustments a JOIN invoices i ON i.id=a.invoice_id
-                 WHERE a.id=? FOR UPDATE',
-                [$adjustmentId]
+             WHERE a.id=? AND i.tenant_id=? FOR UPDATE',
+            [$adjustmentId, $this->tenantManager->tenantId()]
             );
             if (!$adjustment || $adjustment['status'] !== 'Pending') {
                 throw new RuntimeException('This adjustment is no longer awaiting approval.');
@@ -1757,8 +1780,8 @@ class FinanceService
                 }
                 $negativeAmount = $this->decimal(-$this->amountCents($adjustment['amount']));
                 $this->db->execute(
-                    'INSERT INTO invoice_items (invoice_id, description, amount) VALUES (?, ?, ?)',
-                    [$adjustment['invoice_id'], $adjustment['adjustment_type'] . ': ' . $adjustment['description'], $negativeAmount]
+                    'INSERT INTO invoice_items (tenant_id, invoice_id, description, amount) VALUES (?, ?, ?, ?)',
+                    [$this->tenantManager->tenantId(), $adjustment['invoice_id'], $adjustment['adjustment_type'] . ': ' . $adjustment['description'], $negativeAmount]
                 );
                 $itemId = (int)$this->db->lastInsertId();
                 $adjustmentAmount = $this->decimal($this->amountCents($adjustment['amount']));
@@ -1778,8 +1801,8 @@ class FinanceService
                     [$reviewerId, $adjustmentId]
                 );
                 $this->db->execute(
-                    'UPDATE invoices SET total_amount=total_amount-? WHERE id=?',
-                    [$this->decimal($this->amountCents($adjustment['amount'])), $adjustment['invoice_id']]
+                    'UPDATE invoices SET total_amount=total_amount-? WHERE id=? AND tenant_id=?',
+                    [$this->decimal($this->amountCents($adjustment['amount'])), $adjustment['invoice_id'], $this->tenantManager->tenantId()]
                 );
                 $this->refreshInvoiceStatus((int)$adjustment['invoice_id']);
             } else {
@@ -1815,8 +1838,8 @@ class FinanceService
 
         return $this->transaction(function () use ($invoiceId, $reason, $userId): int {
             $invoice = $this->db->queryOne(
-                'SELECT id, status, paid_amount FROM invoices WHERE id=? FOR UPDATE',
-                [$invoiceId]
+                'SELECT id, status, paid_amount FROM invoices WHERE id=? AND tenant_id=? FOR UPDATE',
+                [$invoiceId, $this->tenantManager->tenantId()]
             );
             if (!$invoice || $invoice['status'] === 'Cancelled' || $this->amountCents($invoice['paid_amount']) > 0) {
                 throw new RuntimeException('Only invoices with no applied payments can be cancelled.');
@@ -1848,8 +1871,8 @@ class FinanceService
             $request = $this->db->queryOne(
                 'SELECT c.*, i.status AS invoice_status, i.paid_amount
                  FROM finance_invoice_cancellations c JOIN invoices i ON i.id=c.invoice_id
-                 WHERE c.id=? FOR UPDATE',
-                [$requestId]
+                 WHERE c.id=? AND i.tenant_id=? FOR UPDATE',
+                [$requestId, $this->tenantManager->tenantId()]
             );
             if (!$request || $request['status'] !== 'Pending') {
                 throw new RuntimeException('This cancellation request is no longer awaiting approval.');
@@ -1862,12 +1885,18 @@ class FinanceService
                 if ($request['invoice_status'] === 'Cancelled' || $this->amountCents($request['paid_amount']) > 0) {
                     throw new RuntimeException('The invoice has changed and can no longer be cancelled.');
                 }
-                $this->db->execute("UPDATE invoices SET status='Cancelled' WHERE id=?", [$request['invoice_id']]);
-                $invoiceItems = $this->db->query('SELECT id FROM invoice_items WHERE invoice_id=?', [$request['invoice_id']]);
+                $this->db->execute(
+                    "UPDATE invoices SET status='Cancelled' WHERE id=? AND tenant_id=?",
+                    [$request['invoice_id'], $this->tenantManager->tenantId()]
+                );
+                $invoiceItems = $this->db->query(
+                    'SELECT id FROM invoice_items WHERE invoice_id=? AND tenant_id=?',
+                    [$request['invoice_id'], $this->tenantManager->tenantId()]
+                );
                 foreach ($invoiceItems as $invoiceItem) {
                     $posted = $this->db->queryOne(
-                        "SELECT id FROM finance_journal_entries WHERE source_type='InvoiceItem' AND source_id=? AND entry_kind='Original'",
-                        [$invoiceItem['id']]
+                        "SELECT id FROM finance_journal_entries WHERE source_type='InvoiceItem' AND source_id=? AND entry_kind='Original' AND tenant_id=?",
+                        [$invoiceItem['id'], $this->tenantManager->tenantId()]
                     );
                     if ($posted) {
                         $this->reverseJournal('InvoiceItem', (int)$invoiceItem['id'], $reviewerId, 'Reversal of cancelled invoice item');
@@ -1893,8 +1922,8 @@ class FinanceService
     public function getInvoices(string $search, string $status, int $page, ?string $parentEmail = null): array
     {
         $this->refreshOverdueInvoices();
-        $where = ['1=1'];
-        $params = [];
+        $where = ['i.tenant_id=?'];
+        $params = [$this->tenantManager->tenantId()];
         if ($search !== '') {
             $where[] = "(s.first_name LIKE ? OR s.last_name LIKE ? OR s.admission_number LIKE ? OR i.invoice_number LIKE ?)";
             array_push($params, "%{$search}%", "%{$search}%", "%{$search}%", "%{$search}%");
@@ -1911,28 +1940,32 @@ class FinanceService
         $limit = 20;
         $offset = (max(1, $page) - 1) * $limit;
         $total = (int)($this->db->queryOne(
-            "SELECT COUNT(*) AS c FROM invoices i JOIN students s ON s.id=i.student_id WHERE {$condition}",
+            "SELECT COUNT(*) AS c FROM invoices i JOIN students s ON s.id=i.student_id AND s.tenant_id=i.tenant_id WHERE {$condition}",
             $params
         )['c'] ?? 0);
         $invoices = $this->db->query(
             "SELECT i.*, s.first_name, s.last_name, s.admission_number,
                     CONCAT_WS(' ', g.name, st.name) AS class_name
              FROM invoices i
-             JOIN students s ON s.id=i.student_id
-             LEFT JOIN streams st ON st.id=s.stream_id
-             LEFT JOIN grades g ON g.id=s.grade_id
+             JOIN students s ON s.id=i.student_id AND s.tenant_id=i.tenant_id
+             LEFT JOIN streams st ON st.id=s.stream_id AND st.tenant_id=s.tenant_id
+             LEFT JOIN grades g ON g.id=s.grade_id AND g.tenant_id=s.tenant_id
              WHERE {$condition}
              ORDER BY i.created_at DESC, i.id DESC LIMIT {$limit} OFFSET {$offset}",
             $params
         );
-        $summaryCondition = $parentEmail === null ? '' : ' WHERE s.father_email=? OR s.mother_email=? OR s.guardian_email=?';
-        $summaryParams = $parentEmail === null ? [] : [$parentEmail, $parentEmail, $parentEmail];
+        $summaryCondition = $parentEmail === null
+            ? ' WHERE i.tenant_id=?'
+            : ' WHERE i.tenant_id=? AND (s.father_email=? OR s.mother_email=? OR s.guardian_email=?)';
+        $summaryParams = $parentEmail === null
+            ? [$this->tenantManager->tenantId()]
+            : [$this->tenantManager->tenantId(), $parentEmail, $parentEmail, $parentEmail];
         $summary = $this->db->queryOne(
             'SELECT COALESCE(SUM(i.total_amount),0) billed,
                     COALESCE(SUM(i.paid_amount),0) paid,
                     COALESCE(SUM(i.balance),0) balance
-             FROM invoices i JOIN students s ON s.id=i.student_id' . $summaryCondition
-                . ($summaryCondition === '' ? " WHERE i.status<>'Cancelled'" : " AND i.status<>'Cancelled'"),
+             FROM invoices i JOIN students s ON s.id=i.student_id AND s.tenant_id=i.tenant_id' . $summaryCondition
+                . " AND i.status<>'Cancelled'",
             $summaryParams
         );
         return [
@@ -1946,19 +1979,19 @@ class FinanceService
     public function getInvoice(int $invoiceId, ?string $parentEmail = null): ?array
     {
         $this->refreshOverdueInvoices();
-        $scopeSql = '';
-        $params = [$invoiceId];
+        $scopeSql = ' AND i.tenant_id=?';
+        $params = [$invoiceId, $this->tenantManager->tenantId()];
         if ($parentEmail !== null) {
-            $scopeSql = ' AND (LOWER(s.father_email)=LOWER(?) OR LOWER(s.mother_email)=LOWER(?) OR LOWER(s.guardian_email)=LOWER(?))';
+            $scopeSql .= ' AND (LOWER(s.father_email)=LOWER(?) OR LOWER(s.mother_email)=LOWER(?) OR LOWER(s.guardian_email)=LOWER(?))';
             array_push($params, $parentEmail, $parentEmail, $parentEmail);
         }
         $invoice = $this->db->queryOne(
             "SELECT i.*, s.first_name, s.last_name, s.admission_number, s.father_phone, s.mother_phone, s.guardian_phone,
                     s.father_email, s.mother_email, s.guardian_email, CONCAT_WS(' ', g.name, st.name) AS class_name
              FROM invoices i
-             JOIN students s ON s.id=i.student_id
-             LEFT JOIN grades g ON g.id=s.grade_id
-             LEFT JOIN streams st ON st.id=s.stream_id
+             JOIN students s ON s.id=i.student_id AND s.tenant_id=i.tenant_id
+             LEFT JOIN grades g ON g.id=s.grade_id AND g.tenant_id=s.tenant_id
+             LEFT JOIN streams st ON st.id=s.stream_id AND st.tenant_id=s.tenant_id
              WHERE i.id=?{$scopeSql}",
             $params
         );
@@ -1990,8 +2023,8 @@ class FinanceService
 
     public function getStudents(string $search = '', ?string $parentEmail = null, ?int $gradeId = null, ?int $streamId = null, string $balanceFilter = '', array $allowedStreamIds = [], ?int $categoryId = null): array
     {
-        $where = ['s.deleted_at IS NULL'];
-        $params = [];
+        $where = ['s.tenant_id=?', 's.deleted_at IS NULL'];
+        $params = [$this->tenantManager->tenantId()];
         if ($search !== '') {
             $where[] = '(s.first_name LIKE ? OR s.middle_name LIKE ? OR s.last_name LIKE ? OR s.admission_number LIKE ? OR CONCAT_WS(" ",s.first_name,s.middle_name,s.last_name) LIKE ?)';
             array_push($params, "%{$search}%", "%{$search}%", "%{$search}%", "%{$search}%", "%{$search}%");
@@ -2025,11 +2058,11 @@ class FinanceService
                     COALESCE(SUM(i.balance),0) AS outstanding,
                     MIN(CASE WHEN i.balance>0 THEN i.id END) AS open_invoice_id
              FROM students s
-             LEFT JOIN grades g ON g.id=s.grade_id
-             LEFT JOIN streams st ON st.id=s.stream_id
+             LEFT JOIN grades g ON g.id=s.grade_id AND g.tenant_id=s.tenant_id
+             LEFT JOIN streams st ON st.id=s.stream_id AND st.tenant_id=s.tenant_id
              LEFT JOIN finance_student_category_assignments a ON a.student_id=s.id
              LEFT JOIN finance_student_categories c ON c.id=a.category_id
-             LEFT JOIN invoices i ON i.student_id=s.id AND i.status<>\'Cancelled\'
+             LEFT JOIN invoices i ON i.student_id=s.id AND i.tenant_id=s.tenant_id AND i.status<>\'Cancelled\'
              WHERE ' . implode(' AND ', $where) . '
              GROUP BY s.id, s.grade_id, s.stream_id, s.first_name, s.middle_name, s.last_name, s.admission_number, g.name, st.name, a.category_id, c.name
              HAVING (?=\'\' OR (?=\'balance\' AND outstanding>0) OR (?=\'clear\' AND outstanding<=0))
@@ -2040,18 +2073,18 @@ class FinanceService
 
     public function getStudentAccount(int $studentId, ?string $parentEmail = null): ?array
     {
-        $scopeSql = '';
-        $params = [$studentId];
+        $scopeSql = ' AND s.tenant_id=?';
+        $params = [$studentId, $this->tenantManager->tenantId()];
         if ($parentEmail !== null) {
-            $scopeSql = ' AND (LOWER(father_email)=LOWER(?) OR LOWER(mother_email)=LOWER(?) OR LOWER(guardian_email)=LOWER(?))';
+            $scopeSql .= ' AND (LOWER(s.father_email)=LOWER(?) OR LOWER(s.mother_email)=LOWER(?) OR LOWER(s.guardian_email)=LOWER(?))';
             array_push($params, $parentEmail, $parentEmail, $parentEmail);
         }
         $student = $this->db->queryOne(
             "SELECT s.id, s.stream_id, s.first_name, s.last_name, s.admission_number, s.father_email, s.mother_email, s.guardian_email,
                     CONCAT_WS(' ', g.name, st.name) AS class_name, c.name AS category_name
              FROM students s
-             LEFT JOIN grades g ON g.id=s.grade_id
-             LEFT JOIN streams st ON st.id=s.stream_id
+             LEFT JOIN grades g ON g.id=s.grade_id AND g.tenant_id=s.tenant_id
+             LEFT JOIN streams st ON st.id=s.stream_id AND st.tenant_id=s.tenant_id
              LEFT JOIN finance_student_category_assignments a ON a.student_id=s.id
              LEFT JOIN finance_student_categories c ON c.id=a.category_id
              WHERE s.id=? AND s.deleted_at IS NULL{$scopeSql}",
@@ -2062,17 +2095,17 @@ class FinanceService
         }
         $invoices = $this->db->query(
             "SELECT id, invoice_number, academic_year, term, total_amount, paid_amount, balance, status, due_date, created_at
-             FROM invoices WHERE student_id=? ORDER BY created_at DESC, id DESC",
-            [$studentId]
+             FROM invoices WHERE student_id=? AND tenant_id=? ORDER BY created_at DESC, id DESC",
+            [$studentId, $this->tenantManager->tenantId()]
         );
         $payments = $this->db->query(
             "SELECT p.id, p.receipt_number, p.invoice_id, i.invoice_number, p.amount, p.payment_method,
                     p.reference_number, p.payment_date, r.status AS approval_status
              FROM payments p
-             JOIN invoices i ON i.id=p.invoice_id
+             JOIN invoices i ON i.id=p.invoice_id AND i.tenant_id=p.tenant_id
              LEFT JOIN finance_payment_reviews r ON r.payment_id=p.id
-             WHERE p.student_id=? ORDER BY p.payment_date DESC, p.id DESC",
-            [$studentId]
+             WHERE p.student_id=? AND p.tenant_id=? ORDER BY p.payment_date DESC, p.id DESC",
+            [$studentId, $this->tenantManager->tenantId()]
         );
         $credits = $this->db->query(
             "SELECT id, amount, applied_amount, status, created_at
@@ -2089,6 +2122,7 @@ class FinanceService
 
     public function getApprovalQueue(): array
     {
+        $tenantId = $this->tenantManager->tenantId();
         return [
             'payments' => $this->db->query(
                 "SELECT p.id, p.amount, p.payment_method, p.reference_number, p.payment_date, p.receipt_number,
@@ -2097,10 +2131,12 @@ class FinanceService
                         CONCAT_WS(' ', u.first_name, u.last_name) AS requested_by_name
                  FROM payments p
                  JOIN finance_payment_reviews r ON r.payment_id=p.id AND r.status='Pending'
-                 JOIN invoices i ON i.id=p.invoice_id
-                 JOIN students s ON s.id=p.student_id
-                 LEFT JOIN users u ON u.id=r.requested_by
+                 JOIN invoices i ON i.id=p.invoice_id AND i.tenant_id=p.tenant_id
+                 JOIN students s ON s.id=p.student_id AND s.tenant_id=p.tenant_id
+                 LEFT JOIN users u ON u.id=r.requested_by AND u.tenant_id=p.tenant_id
+                 WHERE p.tenant_id=?
                  ORDER BY r.requested_at"
+                , [$tenantId]
             ),
             'adjustments' => $this->db->query(
                 "SELECT a.id, a.adjustment_type, a.description, a.amount, a.requested_at, a.requested_by,
@@ -2108,9 +2144,10 @@ class FinanceService
                         CONCAT_WS(' ', u.first_name, u.last_name) AS requested_by_name
                  FROM finance_adjustments a
                  JOIN invoices i ON i.id=a.invoice_id
-                 JOIN students s ON s.id=i.student_id
-                 LEFT JOIN users u ON u.id=a.requested_by
-                 WHERE a.status='Pending' ORDER BY a.requested_at"
+                 JOIN students s ON s.id=i.student_id AND s.tenant_id=i.tenant_id
+                 LEFT JOIN users u ON u.id=a.requested_by AND u.tenant_id=i.tenant_id
+                 WHERE a.status='Pending' AND i.tenant_id=? ORDER BY a.requested_at",
+                [$tenantId]
             ),
             'cancellations' => $this->db->query(
                 "SELECT c.id, c.reason, c.requested_at, c.requested_by, i.id AS invoice_id, i.invoice_number,
@@ -2118,9 +2155,10 @@ class FinanceService
                         CONCAT_WS(' ', u.first_name, u.last_name) AS requested_by_name
                  FROM finance_invoice_cancellations c
                  JOIN invoices i ON i.id=c.invoice_id
-                 JOIN students s ON s.id=i.student_id
-                 LEFT JOIN users u ON u.id=c.requested_by
-                 WHERE c.status='Pending' ORDER BY c.requested_at"
+                 JOIN students s ON s.id=i.student_id AND s.tenant_id=i.tenant_id
+                 LEFT JOIN users u ON u.id=c.requested_by AND u.tenant_id=i.tenant_id
+                 WHERE c.status='Pending' AND i.tenant_id=? ORDER BY c.requested_at",
+                [$tenantId]
             ),
             'reversiblePayments' => $this->db->query(
                 "SELECT p.id, p.amount, p.payment_method, p.reference_number, p.payment_date,
@@ -2128,9 +2166,11 @@ class FinanceService
                         s.first_name, s.last_name, s.admission_number
                  FROM payments p
                  JOIN finance_payment_reviews r ON r.payment_id=p.id AND r.status='Approved'
-                 JOIN invoices i ON i.id=p.invoice_id
-                 JOIN students s ON s.id=p.student_id
-                 ORDER BY p.created_at DESC LIMIT 50"
+                 JOIN invoices i ON i.id=p.invoice_id AND i.tenant_id=p.tenant_id
+                 JOIN students s ON s.id=p.student_id AND s.tenant_id=p.tenant_id
+                 WHERE p.tenant_id=?
+                 ORDER BY p.created_at DESC LIMIT 50",
+                [$tenantId]
             ),
         ];
     }
@@ -2139,36 +2179,40 @@ class FinanceService
     {
         $this->refreshOverdueInvoices();
         $year = max(2000, min(2100, $year));
-        $paymentsScope = "FROM payments p JOIN finance_payment_reviews r ON r.payment_id=p.id AND r.status='Approved'";
+        $tenantId = $this->tenantManager->tenantId();
+        $paymentsScope = "FROM payments p
+                          JOIN finance_payment_reviews r ON r.payment_id=p.id AND r.status='Approved'";
         $monthly = $this->db->query(
             "SELECT DATE_FORMAT(p.payment_date,'%b') AS month, DATE_FORMAT(p.payment_date,'%Y-%m') AS sort_key,
                     COALESCE(SUM(p.amount),0) AS collected
              {$paymentsScope}
-             WHERE YEAR(p.payment_date)=? GROUP BY sort_key, month ORDER BY sort_key",
-            [$year]
+             WHERE p.tenant_id=? AND YEAR(p.payment_date)=? GROUP BY sort_key, month ORDER BY sort_key",
+            [$tenantId, $year]
         );
         $expenses = $this->db->query(
             "SELECT DATE_FORMAT(expense_date,'%b') AS month, DATE_FORMAT(expense_date,'%Y-%m') AS sort_key,
                     COALESCE(SUM(amount),0) AS amount
-             FROM expenses WHERE YEAR(expense_date)=? AND status='Posted' GROUP BY sort_key, month ORDER BY sort_key",
-            [$year]
+             FROM expenses WHERE tenant_id=? AND YEAR(expense_date)=? AND status='Posted' GROUP BY sort_key, month ORDER BY sort_key",
+            [$tenantId, $year]
         );
         $totals = $this->db->queryOne(
             "SELECT COALESCE(SUM(total_amount),0) AS billed, COALESCE(SUM(paid_amount),0) AS settled
-             FROM invoices WHERE status<>'Cancelled'"
+             FROM invoices WHERE tenant_id=? AND status<>'Cancelled'",
+            [$tenantId]
         );
         $collectedTotal = $this->db->queryOne(
-            "SELECT COALESCE(SUM(p.amount),0) AS total {$paymentsScope} WHERE YEAR(p.payment_date)=?",
-            [$year]
+            "SELECT COALESCE(SUM(p.amount),0) AS total {$paymentsScope} WHERE p.tenant_id=? AND YEAR(p.payment_date)=?",
+            [$tenantId, $year]
         );
         $currentMonthCollected = (float)($this->db->queryOne(
             "SELECT COALESCE(SUM(p.amount),0) AS total {$paymentsScope}
-             WHERE p.payment_date=CURDATE()"
+             WHERE p.tenant_id=? AND p.payment_date=CURDATE()",
+            [$tenantId]
         )['total'] ?? 0);
         $byMethod = $this->db->query(
             "SELECT p.payment_method, COALESCE(SUM(p.amount),0) AS total {$paymentsScope}
-             WHERE YEAR(p.payment_date)=? GROUP BY p.payment_method ORDER BY total DESC",
-            [$year]
+             WHERE p.tenant_id=? AND YEAR(p.payment_date)=? GROUP BY p.payment_method ORDER BY total DESC",
+            [$tenantId, $year]
         );
         $classAnalysis = $this->db->query(
             "SELECT g.level AS grade_level, g.name AS grade_name, st.name AS stream_name,
@@ -2176,70 +2220,74 @@ class FinanceService
                     COALESCE(SUM(i.paid_amount),0) AS settled,
                     COALESCE(SUM(i.balance),0) AS outstanding
              FROM invoices i
-             JOIN students s ON s.id=i.student_id
-             LEFT JOIN grades g ON g.id=s.grade_id
-             LEFT JOIN streams st ON st.id=s.stream_id
-             WHERE i.status<>'Cancelled' AND LEFT(i.academic_year,4)=?
+             JOIN students s ON s.id=i.student_id AND s.tenant_id=i.tenant_id
+             LEFT JOIN grades g ON g.id=s.grade_id AND g.tenant_id=s.tenant_id
+             LEFT JOIN streams st ON st.id=s.stream_id AND st.tenant_id=s.tenant_id
+             WHERE i.tenant_id=? AND i.status<>'Cancelled' AND LEFT(i.academic_year,4)=?
              GROUP BY g.id, g.level, g.name, st.id, st.name ORDER BY grade_level, st.name",
-            [(string)$year]
+            [$tenantId, (string)$year]
         );
         $cashiers = $this->db->query(
             "SELECT CONCAT_WS(' ', u.first_name, u.last_name) AS cashier,
                     COUNT(p.id) AS payment_count, COALESCE(SUM(p.amount),0) AS total
              {$paymentsScope}
-             LEFT JOIN users u ON u.id=p.received_by
-             WHERE YEAR(p.payment_date)=? GROUP BY u.id, u.first_name, u.last_name
+             LEFT JOIN users u ON u.id=p.received_by AND u.tenant_id=p.tenant_id
+             WHERE p.tenant_id=? AND YEAR(p.payment_date)=? GROUP BY u.id, u.first_name, u.last_name
              ORDER BY total DESC",
-            [$year]
+            [$tenantId, $year]
         );
         $adjustments = $this->db->query(
-            "SELECT adjustment_type, status, COUNT(*) AS record_count, COALESCE(SUM(amount),0) AS total
-             FROM finance_adjustments
-             WHERE YEAR(requested_at)=?
-               AND adjustment_type<>'Scholarship'
+            "SELECT a.adjustment_type, a.status, COUNT(*) AS record_count, COALESCE(SUM(a.amount),0) AS total
+             FROM finance_adjustments a JOIN invoices i ON i.id=a.invoice_id
+             WHERE i.tenant_id=? AND YEAR(a.requested_at)=?
+               AND a.adjustment_type<>'Scholarship'
                AND NOT EXISTS (
-                    SELECT 1 FROM finance_scholarship_awards a WHERE a.adjustment_id=finance_adjustments.id
+                    SELECT 1 FROM finance_scholarship_awards sa WHERE sa.adjustment_id=a.id
                )
-             GROUP BY adjustment_type, status ORDER BY adjustment_type, status",
-            [$year]
+             GROUP BY a.adjustment_type, a.status ORDER BY a.adjustment_type, a.status",
+            [$tenantId, $year]
         );
         $scholarships = $this->db->query(
-            "SELECT scholarship_type, status, COUNT(*) AS record_count,
-                    COALESCE(SUM(amount),0) AS total
-             FROM finance_scholarship_awards WHERE YEAR(award_date)=?
-             GROUP BY scholarship_type, status ORDER BY scholarship_type, status",
-            [$year]
+            "SELECT a.scholarship_type, a.status, COUNT(*) AS record_count,
+                    COALESCE(SUM(a.amount),0) AS total
+             FROM finance_scholarship_awards a JOIN invoices i ON i.id=a.invoice_id
+             WHERE i.tenant_id=? AND YEAR(a.award_date)=?
+             GROUP BY a.scholarship_type, a.status ORDER BY a.scholarship_type, a.status",
+            [$tenantId, $year]
         );
         $scholarshipPayers = $this->db->query(
-            "SELECT payer_name, COUNT(*) AS award_count, COALESCE(SUM(amount),0) AS total
-             FROM finance_scholarship_awards
-             WHERE YEAR(award_date)=? AND scholarship_type='Paid'
-             GROUP BY payer_name ORDER BY total DESC",
-            [$year]
+            "SELECT a.payer_name, COUNT(*) AS award_count, COALESCE(SUM(a.amount),0) AS total
+             FROM finance_scholarship_awards a JOIN invoices i ON i.id=a.invoice_id
+             WHERE i.tenant_id=? AND YEAR(a.award_date)=? AND a.scholarship_type='Paid'
+             GROUP BY a.payer_name ORDER BY total DESC",
+            [$tenantId, $year]
         );
         $budgets = $this->getBudgets($year);
         $daily = $this->db->queryOne(
             "SELECT COUNT(p.id) AS count, COALESCE(SUM(p.amount),0) AS amount
-             {$paymentsScope} WHERE p.payment_date=CURDATE()"
+             {$paymentsScope} WHERE p.tenant_id=? AND p.payment_date=CURDATE()",
+            [$tenantId]
         );
         $billedByYear = $this->db->queryOne(
             "SELECT COALESCE(SUM(total_amount),0) AS amount,
                     COALESCE(SUM(paid_amount),0) AS settled
              FROM invoices
-             WHERE status<>'Cancelled' AND LEFT(academic_year,4)=?",
-            [(string)$year]
+             WHERE tenant_id=? AND status<>'Cancelled' AND LEFT(academic_year,4)=?",
+            [$tenantId, (string)$year]
         );
         $billedAmount = (float)($billedByYear['amount'] ?? 0);
         $yearCollected = (float)($collectedTotal['total'] ?? 0);
         $expenseTotal = (float)($this->db->queryOne(
-            "SELECT COALESCE(SUM(amount),0) AS total FROM expenses WHERE YEAR(expense_date)=? AND status='Posted'",
-            [$year]
+            "SELECT COALESCE(SUM(amount),0) AS total FROM expenses WHERE tenant_id=? AND YEAR(expense_date)=? AND status='Posted'",
+            [$tenantId, $year]
         )['total'] ?? 0);
         $creditTotals = $this->db->queryOne(
             "SELECT COALESCE(SUM(amount),0) AS issued,
                     COALESCE(SUM(applied_amount),0) AS applied,
                     COALESCE(SUM(amount-applied_amount),0) AS available
-             FROM finance_student_credits WHERE status<>'Reversed'"
+             FROM finance_student_credits c JOIN students s ON s.id=c.student_id
+             WHERE s.tenant_id=? AND c.status<>'Reversed'",
+            [$tenantId]
         );
         $reconciliation = $this->db->queryOne(
             "SELECT COALESCE(SUM(p.amount),0) AS approved_payments,
@@ -2249,7 +2297,9 @@ class FinanceService
                                 + COALESCE((SELECT c.amount FROM finance_student_credits c WHERE c.source_payment_id=p.id AND c.status<>'Reversed'),0)
                              ELSE p.amount END
                     ),0) AS accounted
-             FROM payments p JOIN finance_payment_reviews r ON r.payment_id=p.id AND r.status='Approved'"
+             FROM payments p JOIN finance_payment_reviews r ON r.payment_id=p.id AND r.status='Approved'
+             WHERE p.tenant_id=?",
+            [$tenantId]
         );
         $summary = [
             'billed' => $billedAmount,
@@ -2284,13 +2334,14 @@ class FinanceService
         if ($feeIds === []) {
             return null;
         }
+        $tenantId = $this->tenantManager->tenantId();
         $student = $this->db->queryOne(
             'SELECT s.id, s.grade_id, s.stream_id, a.category_id
              FROM students s
              LEFT JOIN finance_student_category_assignments a ON a.student_id=s.id
-             WHERE s.id=? AND s.status=\'Active\' AND s.is_active=1 AND s.deleted_at IS NULL
+             WHERE s.id=? AND s.tenant_id=? AND s.status=\'Active\' AND s.is_active=1 AND s.deleted_at IS NULL
              FOR UPDATE',
-            [$studentId]
+            [$studentId, $tenantId]
         );
         if (!$student) {
             return null;
@@ -2313,21 +2364,22 @@ class FinanceService
             "SELECT fs.*, t.stream_id AS target_stream_id, t.category_id AS target_category_id, t.due_date
              FROM fee_structures fs
              LEFT JOIN finance_fee_structure_targets t ON t.fee_structure_id=fs.id
-             WHERE fs.id IN ({$feePlaceholders}) AND fs.is_active=1
+             WHERE fs.id IN ({$feePlaceholders}) AND fs.tenant_id=? AND fs.is_active=1
                AND (fs.grade_id IS NULL OR fs.grade_id=?)
                AND (t.fee_structure_id IS NULL OR t.stream_id IS NULL OR t.stream_id=?)
                AND (t.fee_structure_id IS NULL OR t.category_id IS NULL OR t.category_id=?)
              ORDER BY fs.id",
-            array_merge($feeParams, [(int)$student['grade_id'], (int)$student['stream_id'], (int)$student['category_id']])
+            array_merge($feeParams, [$tenantId, (int)$student['grade_id'], (int)$student['stream_id'], (int)$student['category_id']])
         );
         $newFees = [];
         foreach ($fees as $fee) {
             $existing = $this->db->queryOne(
                 "SELECT b.id FROM finance_invoice_fee_structures b
                  JOIN invoices i ON i.id=b.invoice_id
-                 WHERE b.student_id=? AND b.fee_structure_id=? AND b.status='Billed' AND i.status<>'Cancelled'
+                 WHERE b.student_id=? AND b.fee_structure_id=? AND b.status='Billed'
+                   AND i.tenant_id=? AND i.status<>'Cancelled'
                  LIMIT 1",
-                [$studentId, $fee['id']]
+                [$studentId, $fee['id'], $tenantId]
             );
             if (!$existing) {
                 $newFees[] = $fee;
@@ -2341,19 +2393,19 @@ class FinanceService
         $term = (int)$newFees[0]['term'];
         $invoice = $this->db->queryOne(
             "SELECT id, total_amount FROM invoices
-             WHERE student_id=? AND academic_year=? AND term=?
+             WHERE student_id=? AND tenant_id=? AND academic_year=? AND term=?
                AND status IN ('Unpaid','Partial','Partially Paid','Overdue')
              ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE",
-            [$studentId, $year, $term]
+            [$studentId, $tenantId, $year, $term]
         );
         if (!$invoice) {
             $dueDates = array_values(array_filter(array_column($newFees, 'due_date')));
             sort($dueDates);
             $dueDate = $dueDates[0] ?? null;
             $this->db->execute(
-                "INSERT INTO invoices (invoice_number, student_id, academic_year, term, total_amount, paid_amount, status, due_date, created_by)
-                 VALUES (?, ?, ?, ?, 0, 0, 'Unpaid', ?, ?)",
-                [$this->newInvoiceNumber(), $studentId, $year, $term, $dueDate, $userId]
+                "INSERT INTO invoices (tenant_id, invoice_number, student_id, academic_year, term, total_amount, paid_amount, status, due_date, created_by)
+                 VALUES (?, ?, ?, ?, ?, 0, 0, 'Unpaid', ?, ?)",
+                [$tenantId, $this->newInvoiceNumber(), $studentId, $year, $term, $dueDate, $userId]
             );
             $invoiceId = (int)$this->db->lastInsertId();
             $this->audit($userId, 'Invoice', $invoiceId, 'Created', null, [
@@ -2373,8 +2425,8 @@ class FinanceService
             $amountCents = $this->amountCents($fee['amount']);
             $description = $fee['name'] . ' (' . $fee['fee_type'] . ')';
             $this->db->execute(
-                'INSERT INTO invoice_items (invoice_id, description, amount) VALUES (?, ?, ?)',
-                [$invoiceId, $description, $this->decimal($amountCents)]
+                'INSERT INTO invoice_items (tenant_id, invoice_id, description, amount) VALUES (?, ?, ?, ?)',
+                [$tenantId, $invoiceId, $description, $this->decimal($amountCents)]
             );
             $itemId = (int)$this->db->lastInsertId();
             $itemAmount = $this->decimal($amountCents);
@@ -2396,8 +2448,8 @@ class FinanceService
             ]);
         }
         $this->db->execute(
-            'UPDATE invoices SET total_amount=total_amount+?, due_date=COALESCE(due_date, ?) WHERE id=?',
-            [$this->decimal($addedCents), $dueDate, $invoiceId]
+            'UPDATE invoices SET total_amount=total_amount+?, due_date=COALESCE(due_date, ?) WHERE id=? AND tenant_id=?',
+            [$this->decimal($addedCents), $dueDate, $invoiceId, $tenantId]
         );
         $this->applyAvailableCredit($studentId, $userId);
         $this->refreshInvoiceStatus($invoiceId);
@@ -2407,20 +2459,21 @@ class FinanceService
     private function applyAvailableCredit(int $studentId, int $userId): void
     {
         $credits = $this->db->query(
-            "SELECT id, amount, applied_amount
-             FROM finance_student_credits
-             WHERE student_id=? AND status IN ('Available','Partially Applied') AND amount>applied_amount
-             ORDER BY id FOR UPDATE",
-            [$studentId]
+            "SELECT c.id, c.amount, c.applied_amount
+             FROM finance_student_credits c
+             JOIN students s ON s.id=c.student_id
+             WHERE c.student_id=? AND s.tenant_id=? AND c.status IN ('Available','Partially Applied') AND c.amount>c.applied_amount
+             ORDER BY c.id FOR UPDATE",
+            [$studentId, $this->tenantManager->tenantId()]
         );
         if (!$credits) {
             return;
         }
         $invoices = $this->db->query(
             "SELECT id, balance FROM invoices
-             WHERE student_id=? AND status IN ('Unpaid','Partial','Partially Paid','Overdue') AND balance>0
+             WHERE student_id=? AND tenant_id=? AND status IN ('Unpaid','Partial','Partially Paid','Overdue') AND balance>0
              ORDER BY due_date IS NULL, due_date, created_at, id FOR UPDATE",
-            [$studentId]
+            [$studentId, $this->tenantManager->tenantId()]
         );
         foreach ($credits as $credit) {
             $creditRemaining = $this->amountCents($credit['amount']) - $this->amountCents($credit['applied_amount']);
@@ -2437,13 +2490,16 @@ class FinanceService
                     'INSERT INTO finance_credit_applications (credit_id, invoice_id, amount, applied_by) VALUES (?, ?, ?, ?)',
                     [$credit['id'], $invoice['id'], $this->decimal($applied), $userId]
                 );
-                $this->db->execute('UPDATE invoices SET paid_amount=paid_amount+? WHERE id=?', [$this->decimal($applied), $invoice['id']]);
+                $this->db->execute(
+                    'UPDATE invoices SET paid_amount=paid_amount+? WHERE id=? AND tenant_id=?',
+                    [$this->decimal($applied), $invoice['id'], $this->tenantManager->tenantId()]
+                );
                 $this->db->execute(
                     "UPDATE finance_student_credits
                      SET applied_amount=applied_amount+?,
                          status=CASE WHEN amount<=applied_amount+? THEN 'Applied' ELSE 'Partially Applied' END
-                     WHERE id=?",
-                    [$this->decimal($applied), $this->decimal($applied), $credit['id']]
+                     WHERE id=? AND student_id=?",
+                    [$this->decimal($applied), $this->decimal($applied), $credit['id'], $studentId]
                 );
                 $this->audit($userId, 'CreditApplication', (int)$credit['id'], 'Applied', null, [
                     'invoice_id' => (int)$invoice['id'],
@@ -2460,8 +2516,8 @@ class FinanceService
     private function refreshInvoiceStatus(int $invoiceId): void
     {
         $invoice = $this->db->queryOne(
-            'SELECT total_amount, paid_amount, due_date, status FROM invoices WHERE id=?',
-            [$invoiceId]
+            'SELECT total_amount, paid_amount, due_date, status FROM invoices WHERE id=? AND tenant_id=?',
+            [$invoiceId, $this->tenantManager->tenantId()]
         );
         if (!$invoice || $invoice['status'] === 'Cancelled') {
             return;
@@ -2479,7 +2535,7 @@ class FinanceService
         } else {
             $status = 'Unpaid';
         }
-        $this->db->execute('UPDATE invoices SET status=? WHERE id=?', [$status, $invoiceId]);
+        $this->db->execute('UPDATE invoices SET status=? WHERE id=? AND tenant_id=?', [$status, $invoiceId, $this->tenantManager->tenantId()]);
     }
 
     public function refreshOverdueInvoices(): void
@@ -2491,12 +2547,14 @@ class FinanceService
                  WHEN paid_amount>0 THEN 'Partially Paid'
                  ELSE 'Unpaid'
              END
-             WHERE status='Overdue' AND (balance<=0 OR due_date IS NULL OR due_date>=CURDATE())"
+             WHERE tenant_id=? AND status='Overdue' AND (balance<=0 OR due_date IS NULL OR due_date>=CURDATE())",
+            [$this->tenantManager->tenantId()]
         );
         $this->db->execute(
             "UPDATE invoices SET status='Overdue'
              WHERE status IN ('Unpaid','Partial','Partially Paid')
-               AND due_date IS NOT NULL AND due_date<CURDATE() AND balance>0"
+               AND tenant_id=? AND due_date IS NOT NULL AND due_date<CURDATE() AND balance>0",
+            [$this->tenantManager->tenantId()]
         );
     }
 
@@ -2546,9 +2604,10 @@ class FinanceService
     private function audit(int $actorId, string $entityType, int $entityId, string $action, ?array $before, ?array $after): void
     {
         $this->db->execute(
-            'INSERT INTO finance_audit_logs (actor_id, entity_type, entity_id, action, before_data, after_data)
-             VALUES (?, ?, ?, ?, ?, ?)',
+            'INSERT INTO finance_audit_logs (tenant_id, actor_id, entity_type, entity_id, action, before_data, after_data)
+             VALUES (?, ?, ?, ?, ?, ?, ?)',
             [
+                $this->tenantManager->tenantId(),
                 $actorId,
                 $entityType,
                 $entityId,
@@ -2567,12 +2626,12 @@ class FinanceService
                     COALESCE(SUM(l.debit),0) AS debit_total,
                     COALESCE(SUM(l.credit),0) AS credit_total
              FROM finance_accounts a
-             LEFT JOIN finance_journal_entries j ON j.entry_date<=?
+             LEFT JOIN finance_journal_entries j ON j.entry_date<=? AND j.tenant_id=?
              LEFT JOIN finance_journal_lines l ON l.account_id=a.id AND l.journal_entry_id=j.id
              WHERE a.is_active=1
              GROUP BY a.id, a.account_code, a.account_name, a.account_type
              ORDER BY a.account_code",
-            [$throughDate]
+            [$throughDate, $this->tenantManager->tenantId()]
         );
     }
 
@@ -2589,17 +2648,17 @@ class FinanceService
             throw new RuntimeException('Journal entry must have equal, positive debit and credit totals.');
         }
         $existing = $this->db->queryOne(
-            'SELECT id FROM finance_journal_entries WHERE source_type=? AND source_id=? AND entry_kind=?',
-            [$sourceType, $sourceId, $kind]
+            'SELECT id FROM finance_journal_entries WHERE source_type=? AND source_id=? AND entry_kind=? AND tenant_id=?',
+            [$sourceType, $sourceId, $kind, $this->tenantManager->tenantId()]
         );
         if ($existing) {
             return (int)$existing['id'];
         }
         $entryNumber = 'JRN-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(4)));
         $this->db->execute(
-            'INSERT INTO finance_journal_entries (entry_number, entry_date, description, source_type, source_id, entry_kind, reverses_entry_id, created_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            [$entryNumber, $date, mb_substr($description, 0, 255), $sourceType, $sourceId, $kind, $reversesId, $userId]
+            'INSERT INTO finance_journal_entries (tenant_id, entry_number, entry_date, description, source_type, source_id, entry_kind, reverses_entry_id, created_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [$this->tenantManager->tenantId(), $entryNumber, $date, mb_substr($description, 0, 255), $sourceType, $sourceId, $kind, $reversesId, $userId]
         );
         $entryId = (int)$this->db->lastInsertId();
         foreach ($lines as $line) {
@@ -2618,8 +2677,8 @@ class FinanceService
     private function reverseJournal(string $sourceType, int $sourceId, int $userId, string $description): void
     {
         $original = $this->db->queryOne(
-            "SELECT id, entry_date FROM finance_journal_entries WHERE source_type=? AND source_id=? AND entry_kind='Original' FOR UPDATE",
-            [$sourceType, $sourceId]
+            "SELECT id, entry_date FROM finance_journal_entries WHERE source_type=? AND source_id=? AND entry_kind='Original' AND tenant_id=? FOR UPDATE",
+            [$sourceType, $sourceId, $this->tenantManager->tenantId()]
         );
         if (!$original) {
             throw new RuntimeException('The original general ledger posting is missing; reversal was stopped.');
@@ -2639,15 +2698,15 @@ class FinanceService
         $active = $this->db->queryOne(
             "SELECT j.id FROM finance_journal_entries j
              JOIN finance_payment_edits e ON e.id=j.source_id
-             WHERE j.source_type='PaymentEditReplacement' AND e.payment_id=?
+             WHERE j.source_type='PaymentEditReplacement' AND e.payment_id=? AND j.tenant_id=?
              ORDER BY j.id DESC LIMIT 1 FOR UPDATE",
-            [$paymentId]
+            [$paymentId, $this->tenantManager->tenantId()]
         );
         if (!$active) {
             $active = $this->db->queryOne(
                 "SELECT id FROM finance_journal_entries
-                 WHERE source_type='Payment' AND source_id=? AND entry_kind='Original' FOR UPDATE",
-                [$paymentId]
+                 WHERE source_type='Payment' AND source_id=? AND entry_kind='Original' AND tenant_id=? FOR UPDATE",
+                [$paymentId, $this->tenantManager->tenantId()]
             );
         }
         if (!$active) {

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace E2060\Services;
 
+use E2060\Core\DatabaseConnectionOptions;
 use PDO;
 use RuntimeException;
 use Throwable;
@@ -42,14 +43,14 @@ class RegistryInstallerService
         $scripts = $this->loadScripts($config['database']);
 
         $pdo = new PDO(
-            "mysql:host={$config['host']};port={$config['port']};charset=utf8mb4",
+            "mysql:host={$config['host']};port={$config['port']};dbname={$config['database']};charset=utf8mb4",
             $config['username'],
             $config['password'],
-            [
+            DatabaseConnectionOptions::forHost($config['host'], [
                 PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
                 PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
                 PDO::ATTR_EMULATE_PREPARES => false,
-            ]
+            ])
         );
 
         $applied = [];
@@ -73,26 +74,30 @@ class RegistryInstallerService
 
     private function configuration(): array
     {
-        $database = $_ENV['REGISTRY_DB_NAME'] ?? 'ebas_registry';
-        $host = $_ENV['REGISTRY_DB_HOST'] ?? $_ENV['DB_HOST'] ?? 'localhost';
-        $port = (int)($_ENV['REGISTRY_DB_PORT'] ?? $_ENV['DB_PORT'] ?? 3306);
+        $database = trim((string)($_ENV['DB_DATABASE'] ?? 'e2060_school'));
+        $legacyRegistryDatabase = trim((string)($_ENV['REGISTRY_DB_NAME'] ?? ''));
+        $host = $_ENV['DB_HOST'] ?? 'localhost';
+        $port = (int)($_ENV['DB_PORT'] ?? 3306);
 
         if (!preg_match('/^[A-Za-z0-9_]{1,64}$/D', $database)) {
-            throw new RuntimeException('Invalid REGISTRY_DB_NAME. Use 1-64 letters, numbers, or underscores.');
+            throw new RuntimeException('Invalid DB_DATABASE. Use 1-64 letters, numbers, or underscores.');
+        }
+        if ($legacyRegistryDatabase !== '' && $legacyRegistryDatabase !== $database) {
+            throw new RuntimeException('REGISTRY_DB_NAME must match DB_DATABASE in single-database mode.');
         }
         if ($host === '' || !preg_match('/^[A-Za-z0-9.-]+$/D', $host)) {
-            throw new RuntimeException('Invalid registry database host in .env.');
+            throw new RuntimeException('Invalid DB_HOST in .env.');
         }
         if ($port < 1 || $port > 65535) {
-            throw new RuntimeException('Invalid registry database port in .env.');
+            throw new RuntimeException('Invalid DB_PORT in .env.');
         }
 
         return [
             'database' => $database,
             'host' => $host,
             'port' => $port,
-            'username' => $_ENV['REGISTRY_DB_USERNAME'] ?? $_ENV['DB_USERNAME'] ?? 'root',
-            'password' => $_ENV['REGISTRY_DB_PASSWORD'] ?? $_ENV['DB_PASSWORD'] ?? '',
+            'username' => $_ENV['DB_USERNAME'] ?? 'root',
+            'password' => $_ENV['DB_PASSWORD'] ?? '',
         ];
     }
 
@@ -120,7 +125,6 @@ class RegistryInstallerService
                 throw new RuntimeException("Unable to read SQL file: {$path}");
             }
 
-            $sql = str_replace('ebas_registry', $database, $sql);
             $scripts[$relativePath] = $this->splitSqlStatements($sql);
         }
 

@@ -4,6 +4,7 @@ namespace E2060\Controllers;
 
 use E2060\Services\AuthService;
 use E2060\Core\Database;
+use E2060\Core\TenantManager;
 use E2060\Services\AnalyticsService;
 use E2060\Services\ExcelExportService;
 use E2060\Services\PdfExportService;
@@ -18,7 +19,8 @@ class ReportsController extends Controller
         private AnalyticsService $analyticsService,
         private PermissionService $permissions,
         private PdfExportService $pdf,
-        private ExcelExportService $excel
+        private ExcelExportService $excel,
+        private TenantManager $tenantManager
     ) {
     }
 
@@ -28,16 +30,21 @@ class ReportsController extends Controller
         $term    = $_GET['term'] ?? '';
         $year    = (int)($_GET['year'] ?? date('Y'));
         $classId = (int)($_GET['class_id'] ?? 0);
-        $classes = $this->db->query("SELECT s.id, CONCAT(g.name,' ',s.name) AS label FROM streams s JOIN grades g ON g.id=s.grade_id ORDER BY g.level,s.name");
+        $classes = $this->db->query(
+            "SELECT s.id, CONCAT(g.name,' ',s.name) AS label
+             FROM streams s JOIN grades g ON g.id=s.grade_id AND g.tenant_id=s.tenant_id
+             WHERE s.tenant_id=? ORDER BY g.level,s.name",
+            [$this->tenantManager->tenantId()]
+        );
         $results = $classId ? $this->db->query(
             "SELECT s.first_name, s.last_name, s.admission_number,
                     ROUND(AVG(sm.score/a.max_score*100),1) avg_pct,
                     COUNT(DISTINCT sm.assessment_id) assessments
              FROM students s
-             JOIN student_marks sm ON sm.student_id=s.id
-             JOIN assessments a ON a.id=sm.assessment_id AND a.class_id=?
-             WHERE s.stream_id=? AND s.deleted_at IS NULL
-             GROUP BY s.id ORDER BY avg_pct DESC", [$classId, $classId]
+             JOIN student_marks sm ON sm.student_id=s.id AND sm.tenant_id=s.tenant_id
+             JOIN assessments a ON a.id=sm.assessment_id AND a.class_id=? AND a.tenant_id=s.tenant_id
+             WHERE s.stream_id=? AND s.tenant_id=? AND s.deleted_at IS NULL
+             GROUP BY s.id ORDER BY avg_pct DESC", [$classId, $classId, $this->tenantManager->tenantId()]
         ) : [];
         return $this->view('reports/academic', compact('user','classes','classId','term','year','results'));
     }

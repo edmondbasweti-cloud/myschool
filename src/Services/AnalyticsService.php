@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace E2060\Services;
 
 use E2060\Core\Database;
+use E2060\Core\TenantManager;
 
 class AnalyticsService
 {
     private const ACHIEVEMENT_LEVELS = ['EE1', 'EE2', 'ME1', 'ME2', 'AE1', 'AE2', 'BE1', 'BE2'];
 
-    public function __construct(private Database $db)
+    public function __construct(private Database $db, private TenantManager $tenantManager)
     {
     }
 
@@ -18,18 +19,20 @@ class AnalyticsService
     {
         return [
             'years' => $this->db->query(
-                "SELECT academic_year AS value FROM assessments WHERE academic_year IS NOT NULL
-                 UNION SELECT academic_year FROM term_grades WHERE academic_year IS NOT NULL
-                 UNION SELECT academic_year FROM invoices WHERE academic_year IS NOT NULL
-                 ORDER BY value DESC"
+                "SELECT academic_year AS value FROM assessments WHERE tenant_id=? AND academic_year IS NOT NULL
+                 UNION SELECT academic_year FROM term_grades WHERE tenant_id=? AND academic_year IS NOT NULL
+                 UNION SELECT academic_year FROM invoices WHERE tenant_id=? AND academic_year IS NOT NULL
+                 ORDER BY value DESC",
+                [$this->tenantManager->tenantId(), $this->tenantManager->tenantId(), $this->tenantManager->tenantId()]
             ),
-            'grades' => $this->db->query('SELECT id, name FROM grades WHERE is_active=1 ORDER BY level, name'),
+            'grades' => $this->db->query('SELECT id, name FROM grades WHERE tenant_id=? AND is_active=1 ORDER BY level, name', [$this->tenantManager->tenantId()]),
             'streams' => $this->db->query(
                 'SELECT st.id, st.grade_id, st.name, g.name AS grade_name
-                 FROM streams st JOIN grades g ON g.id=st.grade_id
-                 WHERE st.is_active=1 ORDER BY g.level, st.name'
+                 FROM streams st JOIN grades g ON g.id=st.grade_id AND g.tenant_id=st.tenant_id
+                 WHERE st.tenant_id=? AND st.is_active=1 ORDER BY g.level, st.name',
+                [$this->tenantManager->tenantId()]
             ),
-            'subjects' => $this->db->query('SELECT id, name, code FROM subjects WHERE is_active=1 ORDER BY name'),
+            'subjects' => $this->db->query('SELECT id, name, code FROM subjects WHERE tenant_id=? AND is_active=1 ORDER BY name', [$this->tenantManager->tenantId()]),
         ];
     }
 
@@ -50,7 +53,7 @@ class AnalyticsService
     public function getDashboardData(array $filters, bool $includeStudentDetails, bool $includeFinance): array
     {
         [$assessmentWhere, $assessmentParams] = $this->assessmentScope($filters);
-        $numericCondition = "sm.is_marked=1
+        $numericCondition = "sm.tenant_id=a.tenant_id AND sm.is_marked=1
             AND sm.special_code IS NULL
             AND COALESCE(sm.is_missing,0)=0
             AND COALESCE(sm.is_irregular,0)=0
@@ -60,13 +63,13 @@ class AnalyticsService
         $numericExpression = 'CASE WHEN sm.score IS NOT NULL AND a.max_score>0 THEN sm.score/a.max_score*100
                                    WHEN sm.percentage IS NOT NULL THEN sm.percentage END';
         $numericFrom = "FROM student_marks sm
-                        JOIN assessments a ON a.id=sm.assessment_id
-                        JOIN classes c ON c.id=a.class_id
-                        LEFT JOIN grading_scales gs ON gs.id=a.grading_scale_id
+                        JOIN assessments a ON a.id=sm.assessment_id AND a.tenant_id=sm.tenant_id
+                        JOIN classes c ON c.id=a.class_id AND c.tenant_id=a.tenant_id
+                        LEFT JOIN grading_scales gs ON gs.id=a.grading_scale_id AND gs.tenant_id=a.tenant_id
                         WHERE {$assessmentWhere} AND {$numericCondition}";
 
-        $studentScope = ["s.status='Active'", 's.is_active=1', 's.deleted_at IS NULL'];
-        $studentParams = [];
+        $studentScope = ['s.tenant_id=?', "s.status='Active'", 's.is_active=1', 's.deleted_at IS NULL'];
+        $studentParams = [$this->tenantManager->tenantId()];
         if ($filters['grade_id'] > 0) {
             $studentScope[] = 's.grade_id=?';
             $studentParams[] = $filters['grade_id'];
@@ -92,29 +95,29 @@ class AnalyticsService
         );
         $byGrade = $this->db->query(
             "SELECT g.id, g.name, COUNT(s.id) AS total
-             FROM grades g LEFT JOIN students s ON s.grade_id=g.id
+             FROM grades g LEFT JOIN students s ON s.grade_id=g.id AND s.tenant_id=g.tenant_id
                 AND s.status='Active' AND s.is_active=1 AND s.deleted_at IS NULL
                 " . ($filters['stream_id'] > 0 ? 'AND s.stream_id=?' : '') . "
-             WHERE g.is_active=1 " . ($filters['grade_id'] > 0 ? 'AND g.id=?' : '') . "
+             WHERE g.tenant_id=? AND g.is_active=1 " . ($filters['grade_id'] > 0 ? 'AND g.id=?' : '') . "
              GROUP BY g.id,g.name,g.level ORDER BY g.level",
             array_values(array_filter(
-                [$filters['stream_id'] > 0 ? $filters['stream_id'] : null, $filters['grade_id'] > 0 ? $filters['grade_id'] : null],
+                [$filters['stream_id'] > 0 ? $filters['stream_id'] : null, $this->tenantManager->tenantId(), $filters['grade_id'] > 0 ? $filters['grade_id'] : null],
                 static fn(mixed $value): bool => $value !== null
             ))
         );
         $classCounts = $this->db->queryOne(
             "SELECT COUNT(DISTINCT g.id) AS classes, COUNT(DISTINCT st.id) AS streams
-             FROM grades g JOIN streams st ON st.grade_id=g.id AND st.is_active=1
-             WHERE g.is_active=1 " . ($filters['grade_id'] > 0 ? 'AND g.id=?' : '') .
+             FROM grades g JOIN streams st ON st.grade_id=g.id AND st.tenant_id=g.tenant_id AND st.is_active=1
+             WHERE g.tenant_id=? AND g.is_active=1 " . ($filters['grade_id'] > 0 ? 'AND g.id=?' : '') .
                 ($filters['stream_id'] > 0 ? ' AND st.id=?' : ''),
             array_values(array_filter(
-                [$filters['grade_id'] > 0 ? $filters['grade_id'] : null, $filters['stream_id'] > 0 ? $filters['stream_id'] : null],
+                [$this->tenantManager->tenantId(), $filters['grade_id'] > 0 ? $filters['grade_id'] : null, $filters['stream_id'] > 0 ? $filters['stream_id'] : null],
                 static fn(mixed $value): bool => $value !== null
             ))
         ) ?? ['classes' => 0, 'streams' => 0];
 
-        $teacherScope = ['t.is_active=1', 't.deleted_at IS NULL'];
-        $teacherParams = [];
+        $teacherScope = ['t.tenant_id=?', 't.is_active=1', 't.deleted_at IS NULL'];
+        $teacherParams = [$this->tenantManager->tenantId()];
         if ($filters['grade_id'] > 0 || $filters['stream_id'] > 0 || $filters['subject_id'] > 0) {
             $teacherScope[] = 'LEFT(c.academic_year,4)=?';
             $teacherParams[] = $filters['year_prefix'];
@@ -131,7 +134,7 @@ class AnalyticsService
                 $teacherParams[] = $filters['subject_id'];
             }
             $teacherQuery = "SELECT COUNT(DISTINCT t.id) AS total
-                             FROM teachers t JOIN classes c ON c.teacher_id=t.id
+                             FROM teachers t JOIN classes c ON c.teacher_id=t.id AND c.tenant_id=t.tenant_id
                              WHERE " . implode(' AND ', $teacherScope);
         } else {
             $teacherQuery = "SELECT COUNT(*) AS total FROM teachers t WHERE " . implode(' AND ', $teacherScope);
@@ -139,8 +142,8 @@ class AnalyticsService
         $teacherCount = (int)($this->db->queryOne($teacherQuery, $teacherParams)['total'] ?? 0);
 
         $admissionRange = $this->admissionRange($filters);
-        $enrollmentWhere = ['s.deleted_at IS NULL'];
-        $enrollmentParams = [];
+        $enrollmentWhere = ['s.tenant_id=?', 's.deleted_at IS NULL'];
+        $enrollmentParams = [$this->tenantManager->tenantId()];
         if ($filters['grade_id'] > 0) {
             $enrollmentWhere[] = 's.grade_id=?';
             $enrollmentParams[] = $filters['grade_id'];
@@ -161,23 +164,23 @@ class AnalyticsService
         );
         $newAdmissions = array_sum(array_map(static fn(array $row): int => (int)$row['total'], $enrollmentTrend));
         $transferCount = (int)($this->db->queryOne(
-            "SELECT COUNT(*) AS total FROM students s WHERE s.status='Transferred' AND s.deleted_at IS NULL
+            "SELECT COUNT(*) AS total FROM students s WHERE s.tenant_id=? AND s.status='Transferred' AND s.deleted_at IS NULL
              " . ($filters['grade_id'] > 0 ? 'AND s.grade_id=?' : '') .
                 ($filters['stream_id'] > 0 ? ' AND s.stream_id=?' : ''),
             array_values(array_filter(
-                [$filters['grade_id'] > 0 ? $filters['grade_id'] : null, $filters['stream_id'] > 0 ? $filters['stream_id'] : null],
+                [$this->tenantManager->tenantId(), $filters['grade_id'] > 0 ? $filters['grade_id'] : null, $filters['stream_id'] > 0 ? $filters['stream_id'] : null],
                 static fn(mixed $value): bool => $value !== null
             ))
         )['total'] ?? 0);
         $withdrawalCount = (int)($this->db->queryOne(
             "SELECT COUNT(*) AS total
              FROM student_records sr JOIN students s ON s.id=sr.student_id
-             WHERE LOWER(sr.record_type) LIKE '%withdraw%'
+             WHERE s.tenant_id=? AND LOWER(sr.record_type) LIKE '%withdraw%'
                AND YEAR(sr.created_at)=? " .
                 ($filters['grade_id'] > 0 ? 'AND s.grade_id=? ' : '') .
                 ($filters['stream_id'] > 0 ? 'AND s.stream_id=? ' : ''),
             array_merge(
-                [(int)$filters['year_prefix']],
+                [$this->tenantManager->tenantId(), (int)$filters['year_prefix']],
                 array_values(array_filter(
                     [$filters['grade_id'] > 0 ? $filters['grade_id'] : null, $filters['stream_id'] > 0 ? $filters['stream_id'] : null],
                     static fn(mixed $value): bool => $value !== null
@@ -262,8 +265,8 @@ class AnalyticsService
         $cbeRows = $this->db->query(
             "SELECT sm.grade_code AS code,COUNT(*) AS total
              FROM student_marks sm
-             JOIN assessments a ON a.id=sm.assessment_id
-             JOIN classes c ON c.id=a.class_id
+            JOIN assessments a ON a.id=sm.assessment_id AND a.tenant_id=sm.tenant_id
+            JOIN classes c ON c.id=a.class_id AND c.tenant_id=a.tenant_id
              WHERE {$assessmentWhere}
                AND sm.is_marked=1 AND sm.special_code IS NULL
                AND COALESCE(sm.is_missing,0)=0 AND COALESCE(sm.is_irregular,0)=0
@@ -278,9 +281,9 @@ class AnalyticsService
         $numericGradeDistribution = $this->db->query(
             "SELECT sm.grade_code AS code,COUNT(*) AS total
              FROM student_marks sm
-             JOIN assessments a ON a.id=sm.assessment_id
-             JOIN classes c ON c.id=a.class_id
-             LEFT JOIN grading_scales gs ON gs.id=a.grading_scale_id
+            JOIN assessments a ON a.id=sm.assessment_id AND a.tenant_id=sm.tenant_id
+            JOIN classes c ON c.id=a.class_id AND c.tenant_id=a.tenant_id
+            LEFT JOIN grading_scales gs ON gs.id=a.grading_scale_id AND gs.tenant_id=a.tenant_id
              WHERE {$assessmentWhere}
                AND sm.is_marked=1 AND sm.special_code IS NULL
                AND COALESCE(sm.is_missing,0)=0 AND COALESCE(sm.is_irregular,0)=0
@@ -293,8 +296,8 @@ class AnalyticsService
             "SELECT SUM(sm.special_code='X' OR sm.is_missing=1) AS missing_count,
                     SUM(sm.special_code='Y' OR sm.is_irregular=1) AS irregular_count
              FROM student_marks sm
-             JOIN assessments a ON a.id=sm.assessment_id
-             JOIN classes c ON c.id=a.class_id
+             JOIN assessments a ON a.id=sm.assessment_id AND a.tenant_id=sm.tenant_id
+             JOIN classes c ON c.id=a.class_id AND c.tenant_id=a.tenant_id
              WHERE {$assessmentWhere}",
             $assessmentParams
         ) ?? ['missing_count' => 0, 'irregular_count' => 0];
@@ -312,14 +315,14 @@ class AnalyticsService
                      GROUP BY sm.student_id,a.subject_id
                  ) student_subject
                  JOIN students s ON s.id=student_subject.student_id
-                 LEFT JOIN grades g ON g.id=s.grade_id
-                 LEFT JOIN streams st ON st.id=s.stream_id
+                 LEFT JOIN grades g ON g.id=s.grade_id AND g.tenant_id=s.tenant_id
+                 LEFT JOIN streams st ON st.id=s.stream_id AND st.tenant_id=s.tenant_id
                  GROUP BY s.id,s.first_name,s.last_name,s.admission_number,g.name,st.name
                  ORDER BY average_percent DESC,s.last_name,s.first_name LIMIT 10",
                 $assessmentParams
             );
-            $interventionWhere = ["sp.needs_intervention=1", 'sp.academic_year LIKE ?'];
-            $interventionParams = [$filters['year_prefix'] . '%'];
+            $interventionWhere = ['sp.tenant_id=?', 's.tenant_id=sp.tenant_id', "sp.needs_intervention=1", 'sp.academic_year LIKE ?'];
+            $interventionParams = [$this->tenantManager->tenantId(), $filters['year_prefix'] . '%'];
             if ($filters['term'] > 0) {
                 $interventionWhere[] = 'sp.term=?';
                 $interventionParams[] = $filters['term'];
@@ -339,24 +342,25 @@ class AnalyticsService
             $interventions = $this->db->query(
                 "SELECT s.id,s.first_name,s.last_name,s.admission_number,g.name AS grade_name,st.name AS stream_name,
                         sub.name AS subject_name,sp.average_score,sp.progress_status,sp.trend,sp.intervention_type
-                 FROM student_performance sp JOIN students s ON s.id=sp.student_id
-                 LEFT JOIN grades g ON g.id=s.grade_id LEFT JOIN streams st ON st.id=s.stream_id
-                 JOIN subjects sub ON sub.id=sp.subject_id
+                 FROM student_performance sp JOIN students s ON s.id=sp.student_id AND s.tenant_id=sp.tenant_id
+                 LEFT JOIN grades g ON g.id=s.grade_id AND g.tenant_id=s.tenant_id
+                 LEFT JOIN streams st ON st.id=s.stream_id AND st.tenant_id=s.tenant_id
+                 JOIN subjects sub ON sub.id=sp.subject_id AND sub.tenant_id=sp.tenant_id
                  WHERE " . implode(' AND ', $interventionWhere) . "
                  ORDER BY s.last_name,s.first_name LIMIT 100",
                 $interventionParams
             );
             $studentTrends = $this->db->query(
                 "SELECT trend,COUNT(*) AS total FROM student_performance sp
-                 JOIN students s ON s.id=sp.student_id
-                 WHERE sp.academic_year LIKE ? " .
+                 JOIN students s ON s.id=sp.student_id AND s.tenant_id=sp.tenant_id
+                 WHERE sp.tenant_id=? AND s.tenant_id=sp.tenant_id AND sp.academic_year LIKE ? " .
                     ($filters['term'] > 0 ? 'AND sp.term=? ' : '') .
                     ($filters['subject_id'] > 0 ? 'AND sp.subject_id=? ' : '') .
                     ($filters['grade_id'] > 0 ? 'AND s.grade_id=? ' : '') .
                     ($filters['stream_id'] > 0 ? 'AND s.stream_id=? ' : '') .
                     "GROUP BY trend ORDER BY total DESC",
                 array_values(array_merge(
-                    [$filters['year_prefix'] . '%'],
+                    [$this->tenantManager->tenantId(), $filters['year_prefix'] . '%'],
                     $filters['term'] > 0 ? [$filters['term']] : [],
                     $filters['subject_id'] > 0 ? [$filters['subject_id']] : [],
                     $filters['grade_id'] > 0 ? [$filters['grade_id']] : [],
@@ -367,12 +371,13 @@ class AnalyticsService
 
         $attendanceRange = $this->attendanceRange($filters);
         $attendanceWhere = [
+            'c.tenant_id=?',
             'a.attendance_date BETWEEN ? AND ?',
             "a.id=(SELECT MAX(a2.id) FROM attendance a2 JOIN classes c2 ON c2.id=a2.class_id
                   WHERE a2.student_id=a.student_id AND a2.attendance_date=a.attendance_date
-                    AND c2.grade_id=c.grade_id AND c2.stream_id=c.stream_id)",
+                    AND c2.tenant_id=c.tenant_id AND c2.grade_id=c.grade_id AND c2.stream_id=c.stream_id)",
         ];
-        $attendanceParams = [$attendanceRange['from'], $attendanceRange['to']];
+        $attendanceParams = [$this->tenantManager->tenantId(), $attendanceRange['from'], $attendanceRange['to']];
         if ($filters['grade_id'] > 0) {
             $attendanceWhere[] = 'c.grade_id=?';
             $attendanceParams[] = $filters['grade_id'];
@@ -461,7 +466,8 @@ class AnalyticsService
                 $paymentParams[] = $filters['date_to'];
             }
             $paymentScope = "payments p JOIN finance_payment_reviews r ON r.payment_id=p.id AND r.status='Approved'
-                             JOIN invoices i ON i.id=p.invoice_id JOIN students s ON s.id=p.student_id";
+                             JOIN invoices i ON i.id=p.invoice_id AND i.tenant_id=p.tenant_id
+                             JOIN students s ON s.id=p.student_id AND s.tenant_id=p.tenant_id";
             $collected = $this->db->queryOne(
                 "SELECT COUNT(p.id) AS payment_count,COALESCE(SUM(p.amount),0) AS total
                  FROM {$paymentScope} WHERE {$paymentWhere}",
@@ -602,8 +608,8 @@ class AnalyticsService
     {
         $from = $filters['date_from'] !== '' ? $filters['date_from'] : $filters['year_prefix'] . '-01-01';
         $to = $filters['date_to'] !== '' ? $filters['date_to'] : $filters['year_prefix'] . '-12-31';
-        $studentScope = ['s.deleted_at IS NULL'];
-        $studentParams = [];
+        $studentScope = ['s.tenant_id=?', 's.deleted_at IS NULL'];
+        $studentParams = [$this->tenantManager->tenantId()];
         if ($filters['grade_id'] > 0) { $studentScope[] = 's.grade_id=?'; $studentParams[] = $filters['grade_id']; }
         if ($filters['stream_id'] > 0) { $studentScope[] = 's.stream_id=?'; $studentParams[] = $filters['stream_id']; }
         $studentWhere = implode(' AND ', $studentScope);
@@ -617,28 +623,59 @@ class AnalyticsService
         $leave = $this->db->queryOne(
             "SELECT COUNT(*) AS requests,SUM(status='pending') AS pending,SUM(status='approved') AS approved,
                     SUM(CASE WHEN status='approved' THEN days_count ELSE 0 END) AS approved_days
-             FROM hr_leave_requests WHERE start_date<=? AND end_date>=?", [$to,$from]
+             FROM hr_leave_requests l JOIN users u ON u.id=l.staff_user_id
+             WHERE u.tenant_id=? AND l.start_date<=? AND l.end_date>=?",
+            [$this->tenantManager->tenantId(),$to,$from]
         ) ?? [];
         $library = $this->db->queryOne(
-            "SELECT (SELECT COUNT(*) FROM library_books WHERE is_active=1) AS titles,
-                    (SELECT COUNT(*) FROM library_copies WHERE status='Available') AS available_copies,
-                    (SELECT COUNT(*) FROM library_loans WHERE status='Borrowed' AND returned_at IS NULL) AS open_loans,
-                    (SELECT COUNT(*) FROM library_loans WHERE status='Borrowed' AND returned_at IS NULL AND due_date<CURDATE()) AS overdue_loans,
-                    (SELECT COUNT(*) FROM library_loans WHERE checkout_date BETWEEN ? AND ?) AS period_loans", [$from,$to]
+            "SELECT (SELECT COUNT(*) FROM library_books b
+                     WHERE b.tenant_id=? AND b.is_active=1) AS titles,
+                    (SELECT COUNT(*) FROM library_copies cp JOIN library_books b ON b.id=cp.book_id AND b.tenant_id=cp.tenant_id
+                     WHERE cp.tenant_id=? AND cp.status='Available') AS available_copies,
+                    (SELECT COUNT(*) FROM library_loans l JOIN library_copies cp ON cp.id=l.copy_id AND cp.tenant_id=l.tenant_id
+                     JOIN library_books b ON b.id=cp.book_id AND b.tenant_id=l.tenant_id
+                     WHERE l.tenant_id=? AND l.status='Borrowed' AND l.returned_at IS NULL) AS open_loans,
+                    (SELECT COUNT(*) FROM library_loans l JOIN library_copies cp ON cp.id=l.copy_id AND cp.tenant_id=l.tenant_id
+                     JOIN library_books b ON b.id=cp.book_id AND b.tenant_id=l.tenant_id
+                     WHERE l.tenant_id=? AND l.status='Borrowed' AND l.returned_at IS NULL AND l.due_date<CURDATE()) AS overdue_loans,
+                    (SELECT COUNT(*) FROM library_loans l JOIN library_copies cp ON cp.id=l.copy_id AND cp.tenant_id=l.tenant_id
+                     JOIN library_books b ON b.id=cp.book_id AND b.tenant_id=l.tenant_id
+                     WHERE l.tenant_id=? AND l.checkout_date BETWEEN ? AND ?) AS period_loans",
+            [
+                $this->tenantManager->tenantId(), $this->tenantManager->tenantId(),
+                $this->tenantManager->tenantId(), $this->tenantManager->tenantId(),
+                $this->tenantManager->tenantId(), $from, $to,
+            ]
         ) ?? [];
         $elearning = $this->db->queryOne(
-            "SELECT COUNT(*) AS courses,SUM(ec.is_published=1) AS published_courses,
+            "SELECT COUNT(DISTINCT ec.id) AS courses,SUM(ec.is_published=1) AS published_courses,
                     (SELECT COUNT(*) FROM elearning_lessons el JOIN elearning_sections es ON es.id=el.section_id
-                     JOIN elearning_courses ec2 ON ec2.id=es.course_id WHERE ec2.is_published=1 AND el.is_published=1) AS published_lessons,
-                    (SELECT COUNT(*) FROM elearning_online_exams) AS online_exams,
-                    (SELECT COUNT(*) FROM elearning_online_attempts ea WHERE ea.status='Submitted' AND ea.submitted_at BETWEEN ? AND ?) AS submitted_attempts,
-                    (SELECT ROUND(AVG(ea.percentage),1) FROM elearning_online_attempts ea WHERE ea.status='Submitted' AND ea.submitted_at BETWEEN ? AND ?) AS average_exam_score
-             FROM elearning_courses ec", [$from.' 00:00:00',$to.' 23:59:59',$from.' 00:00:00',$to.' 23:59:59']
+                     JOIN elearning_courses ec2 ON ec2.id=es.course_id JOIN classes c2 ON c2.id=ec2.class_id
+                     WHERE c2.tenant_id=? AND ec2.is_published=1 AND el.is_published=1) AS published_lessons,
+                    (SELECT COUNT(*) FROM elearning_online_exams ex JOIN elearning_courses ec2 ON ec2.id=ex.course_id
+                     JOIN classes c2 ON c2.id=ec2.class_id WHERE c2.tenant_id=?) AS online_exams,
+                    (SELECT COUNT(*) FROM elearning_online_attempts ea
+                     JOIN elearning_online_exams ex ON ex.id=ea.exam_id
+                     JOIN elearning_courses ec2 ON ec2.id=ex.course_id JOIN classes c2 ON c2.id=ec2.class_id
+                     WHERE c2.tenant_id=? AND ea.status='Submitted' AND ea.submitted_at BETWEEN ? AND ?) AS submitted_attempts,
+                    (SELECT ROUND(AVG(ea.percentage),1) FROM elearning_online_attempts ea
+                     JOIN elearning_online_exams ex ON ex.id=ea.exam_id
+                     JOIN elearning_courses ec2 ON ec2.id=ex.course_id JOIN classes c2 ON c2.id=ec2.class_id
+                     WHERE c2.tenant_id=? AND ea.status='Submitted' AND ea.submitted_at BETWEEN ? AND ?) AS average_exam_score
+             FROM elearning_courses ec JOIN classes c ON c.id=ec.class_id
+             WHERE c.tenant_id=?",
+            [
+                $this->tenantManager->tenantId(), $this->tenantManager->tenantId(), $this->tenantManager->tenantId(),
+                $from.' 00:00:00', $to.' 23:59:59', $this->tenantManager->tenantId(),
+                $from.' 00:00:00', $to.' 23:59:59', $this->tenantManager->tenantId(),
+            ]
         ) ?? [];
-        $tripWhere = ['tt.trip_date BETWEEN ? AND ?'];
-        $tripParams = [$from,$to];
+        $tripWhere = ['tt.tenant_id=?', 'tt.trip_date BETWEEN ? AND ?'];
+        $tripParams = [$this->tenantManager->tenantId(),$from,$to];
         if ($filters['grade_id'] > 0 || $filters['stream_id'] > 0) {
-            $tripWhere[] = 'EXISTS (SELECT 1 FROM transport_trip_attendance tta JOIN students ts ON ts.id=tta.student_id WHERE tta.trip_id=tt.id'
+            $tripWhere[] = 'EXISTS (SELECT 1 FROM transport_trip_attendance tta
+                JOIN students ts ON ts.id=tta.student_id AND ts.tenant_id=tta.tenant_id
+                WHERE tta.trip_id=tt.id AND tta.tenant_id=tt.tenant_id'
                 . ($filters['grade_id'] > 0 ? ' AND ts.grade_id=?' : '')
                 . ($filters['stream_id'] > 0 ? ' AND ts.stream_id=?' : '') . ')';
             if ($filters['grade_id'] > 0) $tripParams[] = $filters['grade_id'];
@@ -647,25 +684,37 @@ class AnalyticsService
         $transport = $this->db->queryOne(
             "SELECT COUNT(*) AS trips,SUM(tt.status='Completed') AS completed,
                     SUM(tt.incident_notes IS NOT NULL AND tt.incident_notes<>'') AS incidents
-             FROM transport_trips tt WHERE " . implode(' AND ',$tripWhere), $tripParams
+             FROM transport_trips tt
+             JOIN transport_vehicles tv ON tv.id=tt.vehicle_id AND tv.tenant_id=tt.tenant_id
+             WHERE " . implode(' AND ',$tripWhere), $tripParams
         ) ?? [];
         $transport['active_allocations'] = $this->db->queryOne(
-            "SELECT COUNT(*) AS total FROM transport_student_allocations ta JOIN students s ON s.id=ta.student_id
-             WHERE ta.status='Active' AND {$studentWhere}", $studentParams
+            "SELECT COUNT(*) AS total FROM transport_student_allocations ta
+             JOIN students s ON s.id=ta.student_id AND s.tenant_id=ta.tenant_id
+             JOIN transport_vehicles tv ON tv.id=ta.vehicle_id AND tv.tenant_id=ta.tenant_id
+             WHERE ta.tenant_id=? AND ta.status='Active' AND {$studentWhere}",
+            array_merge([$this->tenantManager->tenantId()],$studentParams)
         )['total'] ?? 0;
         $transport['boarded'] = $this->db->queryOne(
-            "SELECT COUNT(*) AS total FROM transport_trip_attendance tta JOIN transport_trips tt ON tt.id=tta.trip_id
-             JOIN students s ON s.id=tta.student_id WHERE tt.trip_date BETWEEN ? AND ? AND tta.status IN ('Boarded','Dropped Off') AND {$studentWhere}",
-            array_merge([$from,$to],$studentParams)
+            "SELECT COUNT(*) AS total FROM transport_trip_attendance tta
+             JOIN transport_trips tt ON tt.id=tta.trip_id AND tt.tenant_id=tta.tenant_id
+             JOIN transport_vehicles tv ON tv.id=tt.vehicle_id AND tv.tenant_id=tt.tenant_id
+             JOIN students s ON s.id=tta.student_id AND s.tenant_id=tta.tenant_id
+             WHERE tt.tenant_id=? AND tt.trip_date BETWEEN ? AND ? AND tta.status IN ('Boarded','Dropped Off') AND {$studentWhere}",
+            array_merge([$this->tenantManager->tenantId(),$from,$to],$studentParams)
         )['total'] ?? 0;
         $transport['passengers_recorded'] = $this->db->queryOne(
-            "SELECT COUNT(*) AS total FROM transport_trip_attendance tta JOIN transport_trips tt ON tt.id=tta.trip_id
-             JOIN students s ON s.id=tta.student_id WHERE tt.trip_date BETWEEN ? AND ? AND tta.status<>'Not Boarded' AND {$studentWhere}",
-            array_merge([$from,$to],$studentParams)
+            "SELECT COUNT(*) AS total FROM transport_trip_attendance tta
+             JOIN transport_trips tt ON tt.id=tta.trip_id AND tt.tenant_id=tta.tenant_id
+             JOIN transport_vehicles tv ON tv.id=tt.vehicle_id AND tv.tenant_id=tt.tenant_id
+             JOIN students s ON s.id=tta.student_id AND s.tenant_id=tta.tenant_id
+             WHERE tt.tenant_id=? AND tt.trip_date BETWEEN ? AND ? AND tta.status<>'Not Boarded' AND {$studentWhere}",
+            array_merge([$this->tenantManager->tenantId(),$from,$to],$studentParams)
         )['total'] ?? 0;
         $governance = $this->db->queryOne(
             "SELECT COUNT(*) AS active_members,SUM(committee='BOM') AS bom_members,SUM(committee='PTA') AS pta_members
-             FROM school_governance_members WHERE is_active=1 AND deleted_at IS NULL AND (end_date IS NULL OR end_date>=CURDATE())"
+             FROM school_governance_members WHERE tenant_id=? AND is_active=1 AND deleted_at IS NULL AND (end_date IS NULL OR end_date>=CURDATE())",
+            [$this->tenantManager->tenantId()]
         ) ?? [];
 
         return [
@@ -697,15 +746,16 @@ class AnalyticsService
                      WHERE ce.class_id=a.class_id AND ce.status='Enrolled') AS enrolled_count,
                     (SELECT COUNT(DISTINCT cur.id) FROM students cur
                      WHERE cur.grade_id=c.grade_id AND cur.stream_id=c.stream_id
+                       AND cur.tenant_id=a.tenant_id
                        AND cur.status='Active' AND cur.is_active=1 AND cur.deleted_at IS NULL) AS current_count,
                     (SELECT COUNT(DISTINCT entered.student_id) FROM student_marks entered
-                     WHERE entered.assessment_id=a.id AND entered.is_marked=1) AS entered_count,
+                     WHERE entered.assessment_id=a.id AND entered.tenant_id=a.tenant_id AND entered.is_marked=1) AS entered_count,
                     ROUND(AVG(CASE WHEN {$numericCondition} THEN {$numericExpression} END),1) AS average_percent
              FROM assessments a JOIN classes c ON c.id=a.class_id
              JOIN subjects sub ON sub.id=a.subject_id JOIN grades g ON g.id=c.grade_id
              JOIN streams st ON st.id=c.stream_id
-             LEFT JOIN student_marks sm ON sm.assessment_id=a.id
-             LEFT JOIN grading_scales gs ON gs.id=a.grading_scale_id
+             LEFT JOIN student_marks sm ON sm.assessment_id=a.id AND sm.tenant_id=a.tenant_id
+             LEFT JOIN grading_scales gs ON gs.id=a.grading_scale_id AND gs.tenant_id=a.tenant_id
              WHERE {$assessmentWhere}
              GROUP BY a.id,a.title,a.assessment_date,a.academic_year,a.term,a.max_score,
                       sub.name,g.name,st.name,c.grade_id,c.stream_id
@@ -717,8 +767,8 @@ class AnalyticsService
 
     private function assessmentScope(array $filters, bool $includeAssessment = true): array
     {
-        $where = ["a.status<>'Cancelled'", 'LEFT(a.academic_year,4)=?'];
-        $params = [$filters['year_prefix']];
+        $where = ['a.tenant_id=?', 'c.tenant_id=a.tenant_id', "a.status<>'Cancelled'", 'LEFT(a.academic_year,4)=?'];
+        $params = [$this->tenantManager->tenantId(), $filters['year_prefix']];
         if ($filters['term'] > 0) {
             $where[] = 'a.term=?';
             $params[] = $filters['term'];
@@ -752,8 +802,8 @@ class AnalyticsService
 
     private function invoiceScope(array $filters): array
     {
-        $where = ["i.status<>'Cancelled'", 'LEFT(i.academic_year,4)=?'];
-        $params = [$filters['year_prefix']];
+        $where = ["i.status<>'Cancelled'", 'i.tenant_id=?', 's.tenant_id=i.tenant_id', 'LEFT(i.academic_year,4)=?'];
+        $params = [$this->tenantManager->tenantId(), $filters['year_prefix']];
         if ($filters['term'] > 0) {
             $where[] = 'i.term=?';
             $params[] = $filters['term'];

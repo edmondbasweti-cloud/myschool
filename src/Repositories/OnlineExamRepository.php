@@ -6,12 +6,13 @@ namespace E2060\Repositories;
 
 use DateTimeImmutable;
 use E2060\Core\Database;
+use E2060\Core\TenantManager;
 use RuntimeException;
 use Throwable;
 
 final class OnlineExamRepository
 {
-    public function __construct(private Database $db)
+    public function __construct(private Database $db, private TenantManager $tenantManager)
     {
     }
 
@@ -39,8 +40,10 @@ final class OnlineExamRepository
         $course = $this->db->queryOne(
             'SELECT ec.id, ec.teacher_id, c.id AS class_id, c.subject_id, c.academic_year
              FROM elearning_courses ec JOIN classes c ON c.id=ec.class_id
-             WHERE ec.id=? LIMIT 1',
-            [$courseId]
+             JOIN teachers t ON t.id=ec.teacher_id AND t.tenant_id=c.tenant_id
+             JOIN users u ON u.id=? AND u.tenant_id=c.tenant_id
+             WHERE ec.id=? AND c.tenant_id=? LIMIT 1',
+            [$userId, $courseId, $this->tenantManager->tenantId()]
         );
         if (!$course) {
             throw new RuntimeException('The selected course is no longer available.');
@@ -78,19 +81,28 @@ final class OnlineExamRepository
 
     public function listForCourse(int $courseId, ?int $studentId = null): array
     {
+        $tenantId = $this->tenantManager->tenantId();
+        if ($studentId !== null && !$this->db->queryOne(
+            'SELECT id FROM students WHERE id=? AND tenant_id=?',
+            [$studentId, $tenantId]
+        )) {
+            return [];
+        }
         $statusFilter = $studentId === null ? '' : " AND e.status='Published'";
         $attemptJoin = $studentId === null ? '' : ' LEFT JOIN elearning_online_attempts a ON a.exam_id=e.id AND a.student_id=?';
         $attemptSelect = $studentId === null
             ? 'NULL AS attempt_status,NULL AS score_points,NULL AS max_points,NULL AS percentage'
             : 'MAX(a.status) AS attempt_status,MAX(a.score_points) AS score_points,MAX(a.max_points) AS max_points,MAX(a.percentage) AS percentage';
-        $params = $studentId === null ? [$courseId] : [$studentId, $courseId];
+        $params = $studentId === null ? [$courseId, $tenantId] : [$studentId, $courseId, $tenantId];
         return $this->db->query(
             'SELECT e.id,e.title,e.instructions,e.opens_at,e.closes_at,e.status,e.created_at,
                     COUNT(q.id) AS question_count,' . $attemptSelect . '
              FROM elearning_online_exams e
+             JOIN elearning_courses ec ON ec.id=e.course_id
+             JOIN classes c ON c.id=ec.class_id
              LEFT JOIN elearning_online_questions q ON q.exam_id=e.id
              ' . $attemptJoin . '
-             WHERE e.course_id=?' . $statusFilter . '
+             WHERE e.course_id=? AND c.tenant_id=?' . $statusFilter . '
              GROUP BY e.id ORDER BY e.created_at DESC,e.id DESC',
             $params
         );
@@ -105,21 +117,23 @@ final class OnlineExamRepository
              FROM elearning_online_exams e
              JOIN elearning_courses ec ON ec.id=e.course_id
              JOIN classes c ON c.id=ec.class_id
-             JOIN grades g ON g.id=c.grade_id
-             JOIN streams st ON st.id=c.stream_id
-             JOIN subjects s ON s.id=c.subject_id
-             WHERE e.id=? LIMIT 1',
-            [$examId]
+             JOIN grades g ON g.id=c.grade_id AND g.tenant_id=c.tenant_id
+             JOIN streams st ON st.id=c.stream_id AND st.tenant_id=c.tenant_id
+             JOIN subjects s ON s.id=c.subject_id AND s.tenant_id=c.tenant_id
+             WHERE e.id=? AND c.tenant_id=? LIMIT 1',
+            [$examId, $this->tenantManager->tenantId()]
         );
     }
 
     public function isOpen(int $examId): bool
     {
         return (bool)($this->db->queryOne(
-            "SELECT (status='Published' AND (opens_at IS NULL OR opens_at<=NOW())
-                    AND (closes_at IS NULL OR closes_at>=NOW())) AS is_open
-             FROM elearning_online_exams WHERE id=?",
-            [$examId]
+            "SELECT (e.status='Published' AND (e.opens_at IS NULL OR e.opens_at<=NOW())
+                    AND (e.closes_at IS NULL OR e.closes_at>=NOW())) AS is_open
+             FROM elearning_online_exams e JOIN elearning_courses ec ON ec.id=e.course_id
+             JOIN classes c ON c.id=ec.class_id
+             WHERE e.id=? AND c.tenant_id=?",
+            [$examId, $this->tenantManager->tenantId()]
         )['is_open'] ?? false);
     }
 
@@ -131,8 +145,10 @@ final class OnlineExamRepository
                     o.id AS option_id,o.option_text,o.position AS option_position' . $correctColumn . '
              FROM elearning_online_questions q
              JOIN elearning_online_options o ON o.question_id=q.id
-             WHERE q.exam_id=? ORDER BY q.position,o.position',
-            [$examId]
+             JOIN elearning_online_exams e ON e.id=q.exam_id
+             JOIN elearning_courses ec ON ec.id=e.course_id JOIN classes c ON c.id=ec.class_id
+             WHERE q.exam_id=? AND c.tenant_id=? ORDER BY q.position,o.position',
+            [$examId, $this->tenantManager->tenantId()]
         );
         $questions = [];
         foreach ($rows as $row) {
@@ -158,9 +174,14 @@ final class OnlineExamRepository
     public function attemptForStudent(int $examId, int $studentId): ?array
     {
         return $this->db->queryOne(
-            'SELECT id,exam_id,student_id,status,started_at,submitted_at,score_points,max_points,percentage
-             FROM elearning_online_attempts WHERE exam_id=? AND student_id=? LIMIT 1',
-            [$examId, $studentId]
+            'SELECT a.id,a.exam_id,a.student_id,a.status,a.started_at,a.submitted_at,a.score_points,a.max_points,a.percentage
+             FROM elearning_online_attempts a
+             JOIN elearning_online_exams e ON e.id=a.exam_id
+             JOIN elearning_courses ec ON ec.id=e.course_id
+             JOIN classes c ON c.id=ec.class_id
+             JOIN students s ON s.id=a.student_id AND s.tenant_id=c.tenant_id
+             WHERE a.exam_id=? AND a.student_id=? AND c.tenant_id=? LIMIT 1',
+            [$examId, $studentId, $this->tenantManager->tenantId()]
         );
     }
 
@@ -172,21 +193,26 @@ final class OnlineExamRepository
                 "SELECT e.id,e.course_id,e.status,e.opens_at,e.closes_at
                  FROM elearning_online_exams e
                  JOIN elearning_courses ec ON ec.id=e.course_id AND ec.is_published=1
+                 JOIN classes c ON c.id=ec.class_id AND c.tenant_id=?
                  JOIN class_enrollments ce ON ce.class_id=ec.class_id AND ce.student_id=? AND ce.status='Enrolled'
-                 JOIN students s ON s.id=ce.student_id AND s.portal_user_id=? AND s.status='Active' AND s.is_active=1 AND s.deleted_at IS NULL
+                 JOIN students s ON s.id=ce.student_id AND s.tenant_id=c.tenant_id
+                   AND s.portal_user_id=? AND s.status='Active' AND s.is_active=1 AND s.deleted_at IS NULL
+                 JOIN users u ON u.id=s.portal_user_id AND u.tenant_id=c.tenant_id
                  WHERE e.id=? AND e.status='Published'
                    AND (e.opens_at IS NULL OR e.opens_at<=NOW())
                    AND (e.closes_at IS NULL OR e.closes_at>=NOW())
                  FOR UPDATE",
-                [$studentId, $userId, $examId]
+                [$this->tenantManager->tenantId(), $studentId, $userId, $examId]
             );
             if (!$exam) {
                 throw new RuntimeException('This exam is not open for your account or class.');
             }
             $attempt = $this->db->queryOne(
-                'SELECT id,status,started_at,submitted_at,score_points,max_points,percentage
-                 FROM elearning_online_attempts WHERE exam_id=? AND student_id=? FOR UPDATE',
-                [$examId, $studentId]
+                'SELECT a.id,a.status,a.started_at,a.submitted_at,a.score_points,a.max_points,a.percentage
+                 FROM elearning_online_attempts a JOIN elearning_online_exams e ON e.id=a.exam_id
+                 JOIN elearning_courses ec ON ec.id=e.course_id JOIN classes c ON c.id=ec.class_id
+                 WHERE a.exam_id=? AND a.student_id=? AND c.tenant_id=? FOR UPDATE',
+                [$examId, $studentId, $this->tenantManager->tenantId()]
             );
             if (!$attempt) {
                 $this->db->execute(
@@ -213,14 +239,17 @@ final class OnlineExamRepository
                 "SELECT e.closes_at,ec.class_id
                  FROM elearning_online_exams e
                  JOIN elearning_courses ec ON ec.id=e.course_id AND ec.is_published=1
+                 JOIN classes c ON c.id=ec.class_id AND c.tenant_id=?
                  JOIN class_enrollments ce ON ce.class_id=ec.class_id AND ce.student_id=? AND ce.status='Enrolled'
-                 JOIN students s ON s.id=ce.student_id AND s.portal_user_id=? AND s.status='Active' AND s.is_active=1 AND s.deleted_at IS NULL
+                 JOIN students s ON s.id=ce.student_id AND s.tenant_id=c.tenant_id
+                   AND s.portal_user_id=? AND s.status='Active' AND s.is_active=1 AND s.deleted_at IS NULL
+                 JOIN users u ON u.id=s.portal_user_id AND u.tenant_id=c.tenant_id
                  WHERE e.id=? AND e.status='Published' LIMIT 1",
-                [$studentId, $userId, $examId]
+                [$this->tenantManager->tenantId(), $studentId, $userId, $examId]
             );
             $attempt = $this->db->queryOne(
-                "SELECT id,status FROM elearning_online_attempts
-                 WHERE id=? AND exam_id=? AND student_id=? FOR UPDATE",
+                "SELECT a.id,a.status FROM elearning_online_attempts a
+                 WHERE a.id=? AND a.exam_id=? AND a.student_id=? FOR UPDATE",
                 [$attemptId, $examId, $studentId]
             );
             if (!$exam || !$attempt || $attempt['status'] !== 'InProgress') {
@@ -230,8 +259,10 @@ final class OnlineExamRepository
                 'SELECT q.id,q.points,o.id AS option_id,o.is_correct
                  FROM elearning_online_questions q
                  JOIN elearning_online_options o ON o.question_id=q.id
-                 WHERE q.exam_id=? ORDER BY q.position,o.position',
-                [$examId]
+                 JOIN elearning_online_exams e ON e.id=q.exam_id
+                 JOIN elearning_courses ec ON ec.id=e.course_id JOIN classes c ON c.id=ec.class_id
+                 WHERE q.exam_id=? AND c.tenant_id=? ORDER BY q.position,o.position',
+                [$examId, $this->tenantManager->tenantId()]
             );
             if (!$questions) {
                 throw new RuntimeException('The exam has no questions to mark.');
@@ -282,8 +313,11 @@ final class OnlineExamRepository
             'SELECT a.id AS attempt_id,a.status,a.started_at,a.submitted_at,a.score_points,a.max_points,a.percentage,
                     s.first_name,s.last_name,s.admission_number
              FROM elearning_online_attempts a JOIN students s ON s.id=a.student_id
-             WHERE a.exam_id=? ORDER BY s.last_name,s.first_name,s.id',
-            [$examId]
+             JOIN elearning_online_exams e ON e.id=a.exam_id
+             JOIN elearning_courses ec ON ec.id=e.course_id JOIN classes c ON c.id=ec.class_id
+             WHERE a.exam_id=? AND c.tenant_id=? AND s.tenant_id=c.tenant_id
+             ORDER BY s.last_name,s.first_name,s.id',
+            [$examId, $this->tenantManager->tenantId()]
         );
     }
 

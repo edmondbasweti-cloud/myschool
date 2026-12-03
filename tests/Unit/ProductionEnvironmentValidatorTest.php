@@ -56,8 +56,6 @@ class ProductionEnvironmentValidatorTest extends TestCase
             'APP_KEY' => bin2hex(random_bytes(32)),
             'DB_USERNAME' => 'school_app',
             'DB_PASSWORD' => 'app-secret',
-            'REGISTRY_DB_USERNAME' => 'registry_app',
-            'REGISTRY_DB_PASSWORD' => 'registry-secret',
         ];
     }
 }

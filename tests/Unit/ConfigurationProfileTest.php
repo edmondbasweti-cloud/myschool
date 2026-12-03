@@ -16,17 +16,15 @@ final class ConfigurationProfileTest extends TestCase
         self::assertSame('http://localhost/myschool', $config['APP_URL']);
         self::assertSame('e2060_school', $config['DB_DATABASE']);
         self::assertSame('root', $config['DB_USERNAME']);
-        self::assertSame('ebas_registry', $config['REGISTRY_DB_NAME']);
+        self::assertSame('e2060_school', $config['REGISTRY_DB_NAME']);
         self::assertSame('false', $config['SESSION_SECURE']);
     }
 
-    public function testLiveHostUsesProductionSettings(): void
+    public function testLiveHostRequiresProductionSecrets(): void
     {
-        $config = $this->loadConfigForHost('selebmoney.site');
-
-        self::assertSame('production', $config['APP_ENV']);
-        self::assertSame('https://selebmoney.site', $config['APP_URL']);
-        self::assertNotSame('e2060_school', $config['DB_DATABASE']);
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Missing required configuration: APP_KEY');
+        $this->loadConfigForHost('selebmoney.site');
     }
 
     public function testBootstrapPrefersEnvironmentValuesOverPrivateConfigDefaults(): void
@@ -65,6 +63,44 @@ final class ConfigurationProfileTest extends TestCase
         self::assertSame(
             ['Environment Override', 'https://environment.example'],
             json_decode($stdout, true, 512, JSON_THROW_ON_ERROR)
+        );
+    }
+
+    public function testBootstrapRejectsASeparateRegistryDatabase(): void
+    {
+        $script = sprintf(
+            'define("BASE_PATH", %s);'
+            . '$_SERVER["HTTP_HOST"] = "localhost";'
+            . '$_ENV["APP_ENV"] = "local";'
+            . '$_ENV["DB_DATABASE"] = "e2060_school";'
+            . '$_ENV["REGISTRY_DB_NAME"] = "ebas_registry";'
+            . 'require BASE_PATH . "/vendor/autoload.php";'
+            . 'require BASE_PATH . "/bootstrap/app.php";',
+            var_export(BASE_PATH, true)
+        );
+        $process = proc_open(
+            [PHP_BINARY, '-r', $script],
+            [
+                0 => ['pipe', 'r'],
+                1 => ['pipe', 'w'],
+                2 => ['pipe', 'w'],
+            ],
+            $pipes,
+            BASE_PATH
+        );
+
+        self::assertIsResource($process);
+        fclose($pipes[0]);
+        $stdout = stream_get_contents($pipes[1]);
+        $stderr = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $exitCode = proc_close($process);
+
+        self::assertNotSame(0, $exitCode, $stdout);
+        self::assertStringContainsString(
+            'REGISTRY_DB_NAME must match DB_DATABASE',
+            $stderr
         );
     }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace E2060\Services;
 
+use E2060\Core\DatabaseConnectionOptions;
 use PDO;
 use RuntimeException;
 
@@ -11,7 +12,7 @@ use RuntimeException;
  * BillingMpesaService
  *
  * Handles Safaricom M-Pesa STK Push for platform subscription payments.
- * Operates on the registry database (not a school tenant database).
+ * Stores platform billing settings in the shared database.
  * Credentials are stored AES-256-GCM encrypted in billing_mpesa_settings.
  */
 final class BillingMpesaService
@@ -408,15 +409,18 @@ final class BillingMpesaService
 
     private function registry(): PDO
     {
-        $host   = $_ENV['REGISTRY_DB_HOST']     ?? 'localhost';
-        $port   = (int)($_ENV['REGISTRY_DB_PORT'] ?? 3306);
-        $dbName = $_ENV['REGISTRY_DB_NAME']     ?? 'ebas_registry';
-        $user   = $_ENV['REGISTRY_DB_USERNAME'] ?? $_ENV['DB_USERNAME'] ?? 'root';
-        $pass   = $_ENV['REGISTRY_DB_PASSWORD'] ?? $_ENV['DB_PASSWORD'] ?? '';
+        $host   = $_ENV['DB_HOST'] ?? 'localhost';
+        $port   = (int)($_ENV['DB_PORT'] ?? 3306);
+        $dbName = $_ENV['DB_DATABASE'] ?? 'e2060_school';
+        $user   = $_ENV['DB_USERNAME'] ?? 'root';
+        $pass   = $_ENV['DB_PASSWORD'] ?? '';
         return new PDO(
             "mysql:host={$host};port={$port};dbname={$dbName};charset=utf8mb4",
             $user, $pass,
-            [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]
+            DatabaseConnectionOptions::forHost($host, [
+                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            ])
         );
     }
 

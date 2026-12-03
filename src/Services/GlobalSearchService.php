@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace E2060\Services;
 
 use E2060\Core\Database;
+use E2060\Core\TenantManager;
 
 /** Permission-aware search across the school's core records and modules. */
 class GlobalSearchService
 {
-    public function __construct(private Database $db, private PermissionService $permissions) {}
+    public function __construct(private Database $db, private PermissionService $permissions, private TenantManager $tenantManager) {}
 
     public function search(string $query, int $limit = 12): array
     {
@@ -73,21 +74,47 @@ class GlobalSearchService
         }
         if ($this->permissions->canAny(['library.view','library.books.view'])) {
             [$bookMatch, $bookParams] = $this->matchTokens(['title','author','isbn','publisher'], $queryTokens);
-            $add("SELECT id, title label, CONCAT(author,' · ',COALESCE(isbn,'Library book')) detail FROM library_books WHERE is_active=1 AND {$bookMatch} LIMIT 80", $bookParams, 'Library book', '/library/books', '');
+            $add("SELECT b.id, b.title label, CONCAT(b.author,' · ',COALESCE(b.isbn,'Library book')) detail
+                  FROM library_books b
+                  WHERE b.tenant_id=? AND b.is_active=1
+                    AND {$bookMatch} LIMIT 80",
+                [$this->tenantManager->tenantId(), ...$bookParams], 'Library book', '/library/books', '');
         }
         if ($this->permissions->can('transport.view')) {
             [$routeMatch, $routeParams] = $this->matchTokens(['name','description'], $queryTokens);
-            $add("SELECT id, name label, CONCAT(status,' · transport route') detail FROM transport_routes WHERE {$routeMatch} LIMIT 60", $routeParams, 'Transport', '/transport', '');
+            $tenantId = $this->tenantManager->tenantId();
+            $add("SELECT r.id, r.name label, CONCAT(r.status,' · transport route') detail
+                  FROM transport_routes r
+                  WHERE r.tenant_id=? AND {$routeMatch} LIMIT 60",
+                [$tenantId, ...$routeParams], 'Transport', '/transport', '');
             [$vehicleMatch, $vehicleParams] = $this->matchTokens(['registration_number','make_model','vehicle_type'], $queryTokens);
-            $add("SELECT id, CONCAT(registration_number,' · ',make_model) label, CONCAT(vehicle_type,' · ',status) detail FROM transport_vehicles WHERE {$vehicleMatch} LIMIT 60", $vehicleParams, 'Vehicle', '/transport', '');
+            $add("SELECT v.id, CONCAT(v.registration_number,' · ',v.make_model) label, CONCAT(v.vehicle_type,' · ',v.status) detail
+                  FROM transport_vehicles v
+                  WHERE v.tenant_id=? AND {$vehicleMatch} LIMIT 60",
+                [$tenantId, ...$vehicleParams], 'Vehicle', '/transport', '');
             [$transportStaffMatch, $transportStaffParams] = $this->matchTokens(['first_name','last_name','phone','licence_number'], $queryTokens);
-            $add("SELECT id, CONCAT(first_name,' ',last_name) label, CONCAT(staff_type,' · ',status) detail FROM transport_staff WHERE {$transportStaffMatch} LIMIT 60", $transportStaffParams, 'Transport staff', '/transport', '');
+            $add("SELECT ts.id, CONCAT(ts.first_name,' ',ts.last_name) label, CONCAT(ts.staff_type,' · ',ts.status) detail
+                  FROM transport_staff ts
+                  WHERE ts.tenant_id=? AND {$transportStaffMatch} LIMIT 60",
+                [$tenantId, ...$transportStaffMatchParams], 'Transport staff', '/transport', '');
         }
         if ($this->permissions->can('elearning.view')) {
-            [$courseMatch, $courseParams] = $this->matchTokens(['title','description'], $queryTokens);
-            $add("SELECT id, title label, CONCAT(curriculum,' · eLearning course') detail FROM elearning_courses WHERE ({$courseMatch}) AND (is_published=1 OR teacher_id IN (SELECT id FROM teachers WHERE user_id=?)) LIMIT 60", [...$courseParams,$userId], 'Course', '/elearning/courses/%d', '');
-            [$lessonMatch, $lessonParams] = $this->matchTokens(['l.title','l.content','s.topic','c.title'], $queryTokens);
-            $add("SELECT c.id, l.title label, CONCAT(c.title,' · lesson') detail FROM elearning_lessons l JOIN elearning_sections s ON s.id=l.section_id JOIN elearning_courses c ON c.id=s.course_id WHERE ({$lessonMatch}) AND (l.is_published=1 OR c.teacher_id IN (SELECT id FROM teachers WHERE user_id=?)) LIMIT 80", [...$lessonParams,$userId], 'Lesson', '/elearning/courses/%d', '');
+            [$courseMatch, $courseParams] = $this->matchTokens(['ec.title','ec.description'], $queryTokens);
+            $tenantId = $this->tenantManager->tenantId();
+            $add("SELECT ec.id, ec.title label, CONCAT(ec.curriculum,' · eLearning course') detail
+                  FROM elearning_courses ec JOIN classes c ON c.id=ec.class_id
+                  WHERE c.tenant_id=? AND ({$courseMatch})
+                    AND (ec.is_published=1 OR ec.teacher_id IN (
+                        SELECT id FROM teachers WHERE user_id=? AND tenant_id=?
+                    )) LIMIT 60", [$tenantId,...$courseParams,$userId,$tenantId], 'Course', '/elearning/courses/%d', '');
+            [$lessonMatch, $lessonParams] = $this->matchTokens(['l.title','l.content','s.topic','ec.title'], $queryTokens);
+            $add("SELECT ec.id, l.title label, CONCAT(ec.title,' · lesson') detail
+                  FROM elearning_lessons l JOIN elearning_sections s ON s.id=l.section_id
+                  JOIN elearning_courses ec ON ec.id=s.course_id JOIN classes cl ON cl.id=ec.class_id
+                  WHERE cl.tenant_id=? AND ({$lessonMatch})
+                    AND (l.is_published=1 OR ec.teacher_id IN (
+                        SELECT id FROM teachers WHERE user_id=? AND tenant_id=?
+                    )) LIMIT 80", [$tenantId,...$lessonParams,$userId,$tenantId], 'Lesson', '/elearning/courses/%d', '');
         }
         if ($this->permissions->can('hr.view')) {
             [$leaveMatch, $leaveParams] = $this->matchTokens(['u.first_name','u.last_name','l.leave_type','l.reason'], $queryTokens);

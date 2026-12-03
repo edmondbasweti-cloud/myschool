@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace E2060\Controllers;
 
 use E2060\Core\Database;
+use E2060\Core\TenantManager;
 use E2060\Services\AuthService;
 use E2060\Services\FinanceNotificationService;
 use E2060\Services\FinanceService;
@@ -20,6 +21,7 @@ class FinanceController extends Controller
     public function __construct(
         private AuthService $auth,
         private Database $db,
+        private TenantManager $tenantManager,
         private FinanceService $finance,
         private FinanceNotificationService $notifications,
         private PermissionService $permissions,
@@ -32,40 +34,57 @@ class FinanceController extends Controller
     public function index(): string
     {
         $user = $this->requireView();
+        $tenantId = $this->tenantManager->tenantId();
         $summary = $this->db->queryOne(
             "SELECT COALESCE(SUM(i.total_amount),0) AS billed,
                     COALESCE(SUM(i.balance),0) AS outstanding
-             FROM invoices i WHERE i.status<>'Cancelled'"
+             FROM invoices i WHERE i.tenant_id=? AND i.status<>'Cancelled'",
+            [$tenantId]
         ) ?? ['billed' => 0, 'outstanding' => 0];
         $summary['collected'] = $this->db->queryOne(
             "SELECT COALESCE(SUM(p.amount),0) AS total FROM payments p
-             JOIN finance_payment_reviews r ON r.payment_id=p.id AND r.status='Approved'"
+             JOIN finance_payment_reviews r ON r.payment_id=p.id AND r.status='Approved'
+             WHERE p.tenant_id=?",
+            [$tenantId]
         )['total'] ?? 0;
         $summary['expenses'] = $this->canManage() ? ($this->db->queryOne(
-            "SELECT COALESCE(SUM(amount),0) AS total FROM expenses WHERE status='Posted'"
+            "SELECT COALESCE(SUM(amount),0) AS total FROM expenses WHERE tenant_id=? AND status='Posted'",
+            [$tenantId]
         )['total'] ?? 0) : 0;
         $summary['students_with_balance'] = $this->db->queryOne(
-            "SELECT COUNT(DISTINCT student_id) AS total FROM invoices WHERE status<>'Cancelled' AND balance>0"
+            "SELECT COUNT(DISTINCT student_id) AS total FROM invoices WHERE tenant_id=? AND status<>'Cancelled' AND balance>0",
+            [$tenantId]
         )['total'] ?? 0;
         $summary['pending'] = $this->permissions->can('finance.approve') ? ($this->db->queryOne(
-            "SELECT (SELECT COUNT(*) FROM finance_payment_reviews WHERE status='Pending') +
-                    (SELECT COUNT(*) FROM finance_adjustments WHERE status='Pending') +
-                    (SELECT COUNT(*) FROM finance_invoice_cancellations WHERE status='Pending') AS total"
+            "SELECT
+                (SELECT COUNT(*) FROM finance_payment_reviews r
+                 JOIN payments p ON p.id=r.payment_id
+                 WHERE r.status='Pending' AND p.tenant_id=?) +
+                (SELECT COUNT(*) FROM finance_adjustments a
+                 JOIN invoices i ON i.id=a.invoice_id
+                 WHERE a.status='Pending' AND i.tenant_id=?) +
+                (SELECT COUNT(*) FROM finance_invoice_cancellations c
+                 JOIN invoices i ON i.id=c.invoice_id
+                 WHERE c.status='Pending' AND i.tenant_id=?) AS total",
+            [$tenantId, $tenantId, $tenantId]
         )['total'] ?? 0) : 0;
         $collections = $this->db->query(
             "SELECT DATE_FORMAT(p.payment_date,'%Y-%m') AS month_key,
                     DATE_FORMAT(p.payment_date,'%b') AS month_label, SUM(p.amount) AS total
              FROM payments p JOIN finance_payment_reviews r ON r.payment_id=p.id AND r.status='Approved'
-             WHERE p.payment_date>=DATE_SUB(CURDATE(), INTERVAL 5 MONTH)
+             WHERE p.tenant_id=? AND p.payment_date>=DATE_SUB(CURDATE(), INTERVAL 5 MONTH)
              GROUP BY DATE_FORMAT(p.payment_date,'%Y-%m'), DATE_FORMAT(p.payment_date,'%b')
-             ORDER BY month_key"
+             ORDER BY month_key",
+            [$tenantId]
         );
         $recentPayments = $this->db->query(
             "SELECT p.id,p.invoice_id,p.receipt_number,p.amount,p.payment_method,p.payment_date,
                     COALESCE(r.status,'Approved') AS approval_status,s.first_name,s.last_name,s.admission_number,s.photo_path,s.gender
              FROM payments p LEFT JOIN finance_payment_reviews r ON r.payment_id=p.id
-             JOIN students s ON s.id=p.student_id
-             ORDER BY p.payment_date DESC, p.id DESC LIMIT 6"
+             JOIN students s ON s.id=p.student_id AND s.tenant_id=p.tenant_id
+             WHERE p.tenant_id=?
+             ORDER BY p.payment_date DESC, p.id DESC LIMIT 6",
+            [$tenantId]
         );
         return $this->view('finance/index', [
             'user' => $user, 'summary' => $summary, 'collections' => $collections,
@@ -77,6 +96,7 @@ class FinanceController extends Controller
     public function paymentHistory(): string
     {
         $user = $this->requireView();
+        $tenantId = $this->tenantManager->tenantId();
         $search = trim((string)$this->input('search', ''));
         $status = trim((string)$this->input('status', ''));
         if (!in_array($status, ['', 'Pending', 'Approved', 'Rejected', 'Reversed'], true)) $status = '';
@@ -86,8 +106,8 @@ class FinanceController extends Controller
         if ($to !== '' && !$this->isValidDate($to)) $to = '';
         $page = max(1, (int)$this->input('page', 1));
         $perPage = 40;
-        $where = [];
-        $params = [];
+        $where = ['p.tenant_id=?'];
+        $params = [$tenantId];
         if ($search !== '') {
             $where[] = '(p.receipt_number LIKE ? OR p.reference_number LIKE ? OR i.invoice_number LIKE ? OR s.admission_number LIKE ? OR CONCAT_WS(" ",s.first_name,s.middle_name,s.last_name) LIKE ?)';
             $like = '%' . $search . '%';
@@ -99,8 +119,10 @@ class FinanceController extends Controller
         }
         if ($from !== '') { $where[] = 'p.payment_date>=?'; $params[] = $from; }
         if ($to !== '') { $where[] = 'p.payment_date<=?'; $params[] = $to; }
-        $whereSql = $where ? 'WHERE ' . implode(' AND ', $where) : '';
-        $fromSql = ' FROM payments p JOIN students s ON s.id=p.student_id JOIN invoices i ON i.id=p.invoice_id LEFT JOIN finance_payment_reviews r ON r.payment_id=p.id ' . $whereSql;
+        $whereSql = 'WHERE ' . implode(' AND ', $where);
+        $fromSql = ' FROM payments p JOIN students s ON s.id=p.student_id AND s.tenant_id=p.tenant_id
+                     JOIN invoices i ON i.id=p.invoice_id AND i.tenant_id=p.tenant_id
+                     LEFT JOIN finance_payment_reviews r ON r.payment_id=p.id ' . $whereSql;
         $total = (int)($this->db->queryOne('SELECT COUNT(*) AS total' . $fromSql, $params)['total'] ?? 0);
         $totalPages = max(1, (int)ceil($total / $perPage));
         $page = min($page, $totalPages);
@@ -123,23 +145,29 @@ class FinanceController extends Controller
     public function fees(): string
     {
         $user = $this->requireFeeStructureAccess();
+        $tenantId = $this->tenantManager->tenantId();
+        $tenantId = $this->tenantManager->tenantId();
         $structures = $this->db->query(
             'SELECT fs.*, g.name AS grade_name, st.name AS stream_name, c.name AS category_name, t.due_date
              FROM fee_structures fs
-             LEFT JOIN grades g ON g.id=fs.grade_id
+             LEFT JOIN grades g ON g.id=fs.grade_id AND g.tenant_id=fs.tenant_id
              LEFT JOIN finance_fee_structure_targets t ON t.fee_structure_id=fs.id
-             LEFT JOIN streams st ON st.id=t.stream_id
+             LEFT JOIN streams st ON st.id=t.stream_id AND st.tenant_id=fs.tenant_id
              LEFT JOIN finance_student_categories c ON c.id=t.category_id
-             ORDER BY fs.academic_year DESC, fs.term, g.level, fs.id DESC'
+             WHERE fs.tenant_id=?
+             ORDER BY fs.academic_year DESC, fs.term, g.level, fs.id DESC',
+            [$tenantId]
         );
         $totals = $this->db->queryOne(
-            'SELECT COUNT(*) AS cnt, COALESCE(SUM(amount),0) AS total FROM fee_structures'
+            'SELECT COUNT(*) AS cnt, COALESCE(SUM(amount),0) AS total FROM fee_structures WHERE tenant_id=?',
+            [$tenantId]
         );
-        $grades = $this->db->query('SELECT id, name FROM grades WHERE is_active=1 ORDER BY level, name');
+        $grades = $this->db->query('SELECT id, name FROM grades WHERE tenant_id=? AND is_active=1 ORDER BY level, name', [$tenantId]);
         $streams = $this->db->query(
             'SELECT st.id, st.name, st.grade_id, g.name AS grade_name
              FROM streams st JOIN grades g ON g.id=st.grade_id
-             WHERE st.is_active=1 ORDER BY g.level, st.name'
+             WHERE st.tenant_id=? AND g.tenant_id=st.tenant_id AND st.is_active=1 ORDER BY g.level, st.name',
+            [$tenantId]
         );
         $selectedGradeId = max(0, (int)$this->input('grade_id', 0));
         $selectedStreamId = max(0, (int)$this->input('stream_id', 0));
@@ -187,12 +215,12 @@ class FinanceController extends Controller
             $this->flash('error', 'Complete the fee fields with a valid amount, academic year, term and due date.');
             $this->redirect('/finance/fees#add-fee-structure');
         }
-        if ($gradeId !== null && !$this->db->queryOne('SELECT id FROM grades WHERE id=? AND is_active=1', [$gradeId])) {
+        if ($gradeId !== null && !$this->db->queryOne('SELECT id FROM grades WHERE id=? AND tenant_id=? AND is_active=1', [$gradeId, $tenantId])) {
             $this->flash('error', 'Select a valid active grade.');
             $this->redirect('/finance/fees#add-fee-structure');
         }
         if ($streamId !== null) {
-            $stream = $this->db->queryOne('SELECT id, grade_id FROM streams WHERE id=? AND is_active=1', [$streamId]);
+            $stream = $this->db->queryOne('SELECT id, grade_id FROM streams WHERE id=? AND tenant_id=? AND is_active=1', [$streamId, $tenantId]);
             if (!$stream || ($gradeId !== null && (int)$stream['grade_id'] !== $gradeId)) {
                 $this->flash('error', 'Select a stream that belongs to the chosen grade.');
                 $this->redirect('/finance/fees#add-fee-structure');
@@ -266,6 +294,7 @@ class FinanceController extends Controller
     {
         $user = $this->requireView();
         if ($this->canManage()) $this->finance->refreshOverdueInvoices();
+        $tenantId = $this->tenantManager->tenantId();
         $search = trim((string)$this->input('search', ''));
         $status = trim((string)$this->input('status', ''));
         $gradeFilter = (int)$this->input('grade', 0);
@@ -276,10 +305,10 @@ class FinanceController extends Controller
         $result = $this->finance->getInvoices($search, $status, $page, $parentEmail);
         $students = $this->finance->getStudents($search, $parentEmail, $gradeFilter ?: null, $streamFilter ?: null, $balanceFilter);
         $grades = $this->canViewAllFinance()
-            ? $this->db->query('SELECT id, name FROM grades WHERE is_active=1 ORDER BY level, name')
+            ? $this->db->query('SELECT id, name FROM grades WHERE tenant_id=? AND is_active=1 ORDER BY level, name', [$tenantId])
             : [];
         $streams = $this->canViewAllFinance()
-            ? $this->db->query('SELECT id, name, grade_id FROM streams WHERE is_active=1 ORDER BY name')
+            ? $this->db->query('SELECT id, name, grade_id FROM streams WHERE tenant_id=? AND is_active=1 ORDER BY name', [$tenantId])
             : [];
         $categories = $this->canViewAllFinance()
             ? $this->db->query('SELECT id, name FROM finance_student_categories WHERE is_active=1 ORDER BY name')
@@ -372,6 +401,7 @@ class FinanceController extends Controller
     public function searchScholarshipInvoices(): void
     {
         $this->requireManage();
+        $tenantId = $this->tenantManager->tenantId();
         $search = substr(trim((string)$this->input('q', '')), 0, 100);
         if (strlen($search) < 2) {
             $this->json(['invoices' => []]);
@@ -382,14 +412,14 @@ class FinanceController extends Controller
             "SELECT i.id, i.invoice_number, i.balance,
                     s.first_name, s.middle_name, s.last_name, s.admission_number
              FROM invoices i
-             JOIN students s ON s.id=i.student_id
-             WHERE i.status<>'Cancelled' AND s.deleted_at IS NULL
+             JOIN students s ON s.id=i.student_id AND s.tenant_id=i.tenant_id
+             WHERE i.tenant_id=? AND i.status<>'Cancelled' AND s.deleted_at IS NULL
                AND (s.first_name LIKE ? OR s.middle_name LIKE ? OR s.last_name LIKE ?
                     OR CONCAT_WS(' ', s.first_name, s.middle_name, s.last_name) LIKE ?
                     OR s.admission_number LIKE ? OR i.invoice_number LIKE ?)
              ORDER BY i.created_at DESC
              LIMIT 50",
-            [$like, $like, $like, $like, $like, $like]
+            [$tenantId, $like, $like, $like, $like, $like, $like]
         );
         $this->json(['invoices' => $invoices]);
     }
@@ -397,6 +427,7 @@ class FinanceController extends Controller
     public function generateInvoices(): void
     {
         $user = $this->requireManage();
+        $tenantId = $this->tenantManager->tenantId();
         $year = trim((string)$this->input('academic_year', ''));
         $term = filter_var($this->input('term'), FILTER_VALIDATE_INT);
         try {
@@ -414,7 +445,7 @@ class FinanceController extends Controller
             $this->redirect('/finance/invoices');
         }
         if ($streamId !== null) {
-            $stream = $this->db->queryOne('SELECT id, grade_id FROM streams WHERE id=? AND is_active=1', [$streamId]);
+            $stream = $this->db->queryOne('SELECT id, grade_id FROM streams WHERE id=? AND tenant_id=? AND is_active=1', [$streamId, $tenantId]);
             if (!$stream || ($gradeId !== null && (int)$stream['grade_id'] !== $gradeId)) {
                 $this->flash('error', 'Select a stream that belongs to the chosen grade.');
                 $this->redirect('/finance/invoices');
@@ -523,6 +554,7 @@ class FinanceController extends Controller
     public function accounts(): string
     {
         $user = $this->requireView();
+        $tenantId = $this->tenantManager->tenantId();
         if ($this->canManage()) $this->finance->refreshOverdueInvoices();
         $search = trim((string)$this->input('search', ''));
         $gradeId = max(0, (int)$this->input('grade_id', 0));
@@ -539,8 +571,8 @@ class FinanceController extends Controller
         } else {
             $students = $this->finance->getStudents($search, $parentEmail, $gradeId ?: null, $streamId ?: null, $balanceFilter, [], $categoryId ?: null);
         }
-        $grades = $this->db->query('SELECT id,name FROM grades WHERE is_active=1 ORDER BY level,name');
-        $streams = $this->db->query('SELECT id,grade_id,name FROM streams WHERE is_active=1 ORDER BY grade_id,name');
+        $grades = $this->db->query('SELECT id,name FROM grades WHERE tenant_id=? AND is_active=1 ORDER BY level,name', [$tenantId]);
+        $streams = $this->db->query('SELECT id,grade_id,name FROM streams WHERE tenant_id=? AND is_active=1 ORDER BY grade_id,name', [$tenantId]);
         $categories = $this->db->query('SELECT id,name FROM finance_student_categories WHERE is_active=1 ORDER BY name');
         return $this->view('finance/accounts', [
             'user' => $user,
@@ -568,8 +600,9 @@ class FinanceController extends Controller
         }
 
         $search = trim((string)$this->input('search', ''));
-        $where = ["c.status<>'Reversed'", 'c.amount>c.applied_amount', 's.deleted_at IS NULL'];
-        $params = [];
+        $tenantId = $this->tenantManager->tenantId();
+        $where = ["c.status<>'Reversed'", 'c.amount>c.applied_amount', 's.deleted_at IS NULL', 's.tenant_id=?'];
+        $params = [$tenantId];
         if ($search !== '') {
             $where[] = "(CONCAT_WS(' ',s.first_name,s.middle_name,s.last_name) LIKE ? OR s.admission_number LIKE ?)";
             $like = '%' . $search . '%';
@@ -586,8 +619,8 @@ class FinanceController extends Controller
                     MAX(c.created_at) AS latest_credit
              FROM finance_student_credits c
              JOIN students s ON s.id=c.student_id
-             LEFT JOIN grades g ON g.id=s.grade_id
-             LEFT JOIN streams st ON st.id=s.stream_id
+             LEFT JOIN grades g ON g.id=s.grade_id AND g.tenant_id=s.tenant_id
+             LEFT JOIN streams st ON st.id=s.stream_id AND st.tenant_id=s.tenant_id
              WHERE ' . implode(' AND ', $where) . '
              GROUP BY s.id,s.first_name,s.middle_name,s.last_name,s.admission_number,g.name,st.name
              HAVING SUM(c.amount-c.applied_amount)>0
@@ -600,10 +633,11 @@ class FinanceController extends Controller
                 SELECT c.student_id, SUM(c.amount-c.applied_amount) AS available_credit
                 FROM finance_student_credits c
                 JOIN students s ON s.id=c.student_id
-                WHERE c.status<>'Reversed' AND s.deleted_at IS NULL
+                WHERE c.status<>'Reversed' AND s.deleted_at IS NULL AND s.tenant_id=?
                 GROUP BY c.student_id
                 HAVING SUM(c.amount-c.applied_amount)>0
-             ) student_credits"
+             ) student_credits",
+            [$tenantId]
         ) ?? ['student_count' => 0, 'available_total' => 0];
 
         return $this->view('finance/credits', [
@@ -708,8 +742,9 @@ class FinanceController extends Controller
     public function editPayment(): void
     {
         $user = $this->requireManage();
+        $tenantId = $this->tenantManager->tenantId();
         $paymentId = (int)$this->input('id', 0);
-        $payment = $this->db->queryOne('SELECT invoice_id FROM payments WHERE id=?', [$paymentId]);
+        $payment = $this->db->queryOne('SELECT invoice_id FROM payments WHERE id=? AND tenant_id=?', [$paymentId, $tenantId]);
         if (!$payment) {
             $this->flash('error', 'Payment not found.');
             $this->redirect('/finance/invoices');
@@ -979,10 +1014,11 @@ class FinanceController extends Controller
 
     private function notificationLogs(string $search): array
     {
-        $where = '';
-        $params = [];
+        $tenantId = $this->tenantManager->tenantId();
+        $where = 'WHERE (s.id IS NOT NULL OR i.id IS NOT NULL OR p.id IS NOT NULL OR u.id IS NOT NULL)';
+        $params = array_fill(0, 4, $tenantId);
         if ($search !== '') {
-            $where = "WHERE (
+            $where .= " AND (
                 CONCAT_WS(' ', s.first_name, s.middle_name, s.last_name) LIKE ?
                 OR COALESCE(s.admission_number, '') LIKE ?
                 OR COALESCE(s.father_name, '') LIKE ?
@@ -990,7 +1026,7 @@ class FinanceController extends Controller
                 OR COALESCE(s.guardian_name, '') LIKE ?
             )";
             $like = '%' . $search . '%';
-            $params = [$like, $like, $like, $like, $like];
+            array_push($params, $like, $like, $like, $like, $like);
         }
         return $this->db->query(
             "SELECT n.id, n.channel, n.recipient, n.status, n.response, n.created_at,
@@ -998,10 +1034,10 @@ class FinanceController extends Controller
                     CONCAT_WS(' · ', NULLIF(s.father_name, ''), NULLIF(s.mother_name, ''), NULLIF(s.guardian_name, '')) AS parent_names,
                     CONCAT_WS(' ', u.first_name, u.last_name) AS sent_by_name
              FROM finance_notifications n
-             LEFT JOIN students s ON s.id=n.student_id
-             LEFT JOIN invoices i ON i.id=n.invoice_id
-             LEFT JOIN payments p ON p.id=n.payment_id
-             LEFT JOIN users u ON u.id=n.sent_by
+             LEFT JOIN students s ON s.id=n.student_id AND s.tenant_id=?
+             LEFT JOIN invoices i ON i.id=n.invoice_id AND i.tenant_id=?
+             LEFT JOIN payments p ON p.id=n.payment_id AND p.tenant_id=?
+             LEFT JOIN users u ON u.id=n.sent_by AND u.tenant_id=?
              $where
              ORDER BY n.id DESC LIMIT 200",
             $params
@@ -1029,8 +1065,10 @@ class FinanceController extends Controller
         $logs = $this->db->query(
             "SELECT l.id, l.entity_type, l.entity_id, l.action, l.before_data, l.after_data, l.created_at,
                     CONCAT_WS(' ', u.first_name, u.last_name) AS actor_name, u.email AS actor_email
-             FROM finance_audit_logs l LEFT JOIN users u ON u.id=l.actor_id
-             ORDER BY l.id DESC LIMIT 300"
+             FROM finance_audit_logs l JOIN users u ON u.id=l.actor_id AND u.tenant_id=?
+             WHERE l.tenant_id=?
+             ORDER BY l.id DESC LIMIT 300",
+            [$this->tenantManager->tenantId(), $this->tenantManager->tenantId()]
         );
         return $this->view('finance/audit', ['user' => $user, 'logs' => $logs]);
     }
@@ -1234,7 +1272,10 @@ class FinanceController extends Controller
         $user = $this->auth->getCurrentUser();
         if (!$user || strtolower((string)($user['role_name'] ?? '')) !== 'teacher') return [];
         return array_map('intval', array_column(
-            $this->db->query('SELECT id FROM streams WHERE form_teacher_id=? AND is_active=1', [(int)$user['id']]),
+            $this->db->query(
+                'SELECT id FROM streams WHERE form_teacher_id=? AND tenant_id=? AND is_active=1',
+                [(int)$user['id'], $this->tenantManager->tenantId()]
+            ),
             'id'
         ));
     }

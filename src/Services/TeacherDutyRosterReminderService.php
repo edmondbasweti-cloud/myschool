@@ -12,7 +12,8 @@ class TeacherDutyRosterReminderService
 {
     public function __construct(
         private Database $db,
-        private EmailService $email
+        private EmailService $email,
+        private int $tenantId
     ) {
     }
 
@@ -41,18 +42,18 @@ class TeacherDutyRosterReminderService
             "SELECT r.academic_year,r.term,r.week_start,r.teacher_id,u.email,
                     u.first_name,u.last_name,? AS notification_type
              FROM teacher_duty_rosters r
-             JOIN teachers t ON t.id=r.teacher_id
-             JOIN users u ON u.id=t.user_id
-             WHERE {$dateCondition} AND t.is_active=1 AND t.deleted_at IS NULL
+             JOIN teachers t ON t.id=r.teacher_id AND t.tenant_id=r.tenant_id
+             JOIN users u ON u.id=t.user_id AND u.tenant_id=t.tenant_id
+             WHERE r.tenant_id=? AND {$dateCondition} AND t.is_active=1 AND t.deleted_at IS NULL
                AND u.is_active=1 AND u.deleted_at IS NULL
                AND NOT EXISTS (
                    SELECT 1 FROM teacher_duty_roster_notifications n
-                   WHERE n.academic_year=r.academic_year AND n.term=r.term
+                   WHERE n.tenant_id=r.tenant_id AND n.academic_year=r.academic_year AND n.term=r.term
                      AND n.week_start=r.week_start AND n.teacher_id=r.teacher_id
                      AND n.notification_type=? AND n.sent_at IS NOT NULL
                )
              ORDER BY r.week_start,u.first_name,u.last_name",
-            [$type, ...$dateParams, $type]
+            [$type, $this->tenantId, ...$dateParams, $type]
         );
         if (!$rows) {
             return;
@@ -111,13 +112,14 @@ class TeacherDutyRosterReminderService
             $error = $sent ? null : mb_substr((string)($result['message'] ?? 'Email delivery failed.'), 0, 1000);
             $this->db->execute(
                 'INSERT INTO teacher_duty_roster_notifications
-                    (academic_year,term,week_start,teacher_id,notification_type,recipient_email,status,attempt_count,last_attempt_at,sent_at,last_error)
-                 VALUES (?,?,?,?,?,?,?,1,NOW(),?,?)
+                    (tenant_id,academic_year,term,week_start,teacher_id,notification_type,recipient_email,status,attempt_count,last_attempt_at,sent_at,last_error)
+                 VALUES (?,?,?,?,?,?,?,?,1,NOW(),?,?)
                  ON DUPLICATE KEY UPDATE
                     recipient_email=VALUES(recipient_email),status=VALUES(status),
                     attempt_count=attempt_count+1,last_attempt_at=NOW(),
                     sent_at=COALESCE(VALUES(sent_at),sent_at),last_error=VALUES(last_error)',
                 [
+                    $this->tenantId,
                     $row['academic_year'],
                     (int)$row['term'],
                     $row['week_start'],

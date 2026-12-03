@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace E2060\Repositories;
 
 use E2060\Core\Database;
+use E2060\Core\TenantManager;
+use RuntimeException;
 use Throwable;
 
 final class ElearningRepository
 {
-    public function __construct(private Database $db)
+    public function __construct(private Database $db, private TenantManager $tenantManager)
     {
     }
 
@@ -17,17 +19,20 @@ final class ElearningRepository
     {
         $sql = 'SELECT c.id,c.academic_year,g.name AS grade_name,st.name AS stream_name,s.name AS subject_name,
                        CONCAT(u.first_name," ",u.last_name) AS teacher_name
-                FROM classes c JOIN grades g ON g.id=c.grade_id JOIN streams st ON st.id=c.stream_id
-                JOIN subjects s ON s.id=c.subject_id JOIN teachers t ON t.id=c.teacher_id
-                JOIN users u ON u.id=t.user_id';
-        $params = [];
+                FROM classes c JOIN grades g ON g.id=c.grade_id AND g.tenant_id=c.tenant_id
+                JOIN streams st ON st.id=c.stream_id AND st.tenant_id=c.tenant_id
+                JOIN subjects s ON s.id=c.subject_id AND s.tenant_id=c.tenant_id
+                JOIN teachers t ON t.id=c.teacher_id AND t.tenant_id=c.tenant_id
+                JOIN users u ON u.id=t.user_id AND u.tenant_id=t.tenant_id
+                WHERE c.tenant_id=?';
+        $params = [$this->tenantManager->tenantId()];
         if ($teacherId !== null) {
-            $sql .= ' WHERE c.teacher_id=? OR EXISTS (
+            $sql .= ' AND (c.teacher_id=? OR EXISTS (
                 SELECT 1 FROM subject_teachers assigned
                 WHERE assigned.teacher_id=? AND assigned.subject_id=c.subject_id
                   AND assigned.grade_id=c.grade_id AND assigned.academic_year=c.academic_year
                   AND (assigned.stream_id IS NULL OR assigned.stream_id=c.stream_id)
-            )';
+            ))';
             $params[] = $teacherId;
             $params[] = $teacherId;
         }
@@ -54,8 +59,11 @@ final class ElearningRepository
                     (SELECT COUNT(*) FROM elearning_lessons el JOIN elearning_sections es2 ON es2.id=el.section_id WHERE es2.course_id=ec.id) AS lesson_count,
                     (SELECT COUNT(DISTINCT ce.student_id) FROM class_enrollments ce WHERE ce.class_id=ec.class_id AND ce.status="Enrolled") AS learner_count
              FROM elearning_courses ec JOIN classes c ON c.id=ec.class_id
-             JOIN grades g ON g.id=c.grade_id JOIN streams st ON st.id=c.stream_id
-             JOIN subjects s ON s.id=c.subject_id JOIN teachers t ON t.id=ec.teacher_id JOIN users u ON u.id=t.user_id
+             JOIN grades g ON g.id=c.grade_id AND g.tenant_id=c.tenant_id
+             JOIN streams st ON st.id=c.stream_id AND st.tenant_id=c.tenant_id
+             JOIN subjects s ON s.id=c.subject_id AND s.tenant_id=c.tenant_id
+             JOIN teachers t ON t.id=ec.teacher_id AND t.tenant_id=c.tenant_id
+             JOIN users u ON u.id=t.user_id AND u.tenant_id=t.tenant_id
              WHERE ' . $scope . ' ORDER BY ec.updated_at DESC,ec.id DESC LIMIT ' . $limit,
             $params
         );
@@ -69,8 +77,11 @@ final class ElearningRepository
             'SELECT ec.*,c.academic_year,g.name AS grade_name,st.name AS stream_name,s.name AS subject_name,
                     CONCAT(u.first_name," ",u.last_name) AS teacher_name
              FROM elearning_courses ec JOIN classes c ON c.id=ec.class_id
-             JOIN grades g ON g.id=c.grade_id JOIN streams st ON st.id=c.stream_id
-             JOIN subjects s ON s.id=c.subject_id JOIN teachers t ON t.id=ec.teacher_id JOIN users u ON u.id=t.user_id
+             JOIN grades g ON g.id=c.grade_id AND g.tenant_id=c.tenant_id
+             JOIN streams st ON st.id=c.stream_id AND st.tenant_id=c.tenant_id
+             JOIN subjects s ON s.id=c.subject_id AND s.tenant_id=c.tenant_id
+             JOIN teachers t ON t.id=ec.teacher_id AND t.tenant_id=c.tenant_id
+             JOIN users u ON u.id=t.user_id AND u.tenant_id=t.tenant_id
              WHERE ec.id=? AND ' . $scope . ' LIMIT 1',
             array_merge([$id], $params)
         );
@@ -78,15 +89,18 @@ final class ElearningRepository
 
     public function sections(int $courseId, bool $includeUnpublished): array
     {
+        $this->assertCourseTenant($courseId);
         $sql = 'SELECT id,course_id,title,strand,substrand,topic,description,position FROM elearning_sections WHERE course_id=? ORDER BY position,id';
         $sections = $this->db->query($sql, [$courseId]);
         foreach ($sections as &$section) {
+            $this->assertSectionTenant((int)$section['id']);
             $lessonSql = 'SELECT id,section_id,title,lesson_type,content,resource_url,position,is_published,created_at
                           FROM elearning_lessons WHERE section_id=?';
             if (!$includeUnpublished) $lessonSql .= ' AND is_published=1';
             $lessonSql .= ' ORDER BY position,id';
             $section['lessons'] = $this->db->query($lessonSql, [(int)$section['id']]);
             foreach ($section['lessons'] as &$lesson) {
+                $this->assertLessonTenant((int)$lesson['id']);
                 $lesson['materials'] = $this->db->query(
                     'SELECT id,lesson_id,display_name,file_extension,mime_type,media_type,file_size,created_at
                      FROM elearning_materials WHERE lesson_id=? AND is_active=1 ORDER BY created_at,id',
@@ -101,6 +115,18 @@ final class ElearningRepository
 
     public function createCourse(array $data): int
     {
+        $tenantId = $this->tenantManager->tenantId();
+        $classId = (int)$data['class_id'];
+        $teacherId = (int)$data['teacher_id'];
+        if (!$this->db->queryOne(
+            'SELECT c.id FROM classes c
+             JOIN teachers t ON t.id=? AND t.tenant_id=c.tenant_id
+             JOIN users u ON u.id=? AND u.tenant_id=c.tenant_id
+             WHERE c.id=? AND c.tenant_id=?',
+            [$teacherId, (int)$data['created_by'], $classId, $tenantId]
+        )) {
+            throw new RuntimeException('The selected class and teacher must belong to the current tenant.');
+        }
         $pdo = $this->db->getConnection();
         try {
             $pdo->beginTransaction();
@@ -120,12 +146,14 @@ final class ElearningRepository
 
     public function updateCourse(int $courseId, array $data, int $actorId): void
     {
+        $this->assertCourseTenant($courseId);
         $pdo = $this->db->getConnection();
         try {
             $pdo->beginTransaction();
             $this->db->execute(
-                'UPDATE elearning_courses SET title=?,curriculum=?,description=? WHERE id=?',
-                [$data['title'],$data['curriculum'],$data['description'],$courseId]
+                'UPDATE elearning_courses ec JOIN classes c ON c.id=ec.class_id
+                 SET ec.title=?,ec.curriculum=?,ec.description=? WHERE ec.id=? AND c.tenant_id=?',
+                [$data['title'],$data['curriculum'],$data['description'],$courseId,$this->tenantManager->tenantId()]
             );
             $this->audit($actorId, 'elearning.course_updated', 'Updated course ' . $data['title'], ['course_id'=>$courseId]);
             $pdo->commit();
@@ -137,6 +165,7 @@ final class ElearningRepository
 
     public function addSection(int $courseId, array $data, int $actorId): int
     {
+        $this->assertCourseTenant($courseId);
         $pdo = $this->db->getConnection();
         try {
             $pdo->beginTransaction();
@@ -157,6 +186,7 @@ final class ElearningRepository
 
     public function addLesson(int $sectionId, array $data, int $actorId): int
     {
+        $this->assertSectionTenant($sectionId);
         $pdo = $this->db->getConnection();
         try {
             $pdo->beginTransaction();
@@ -177,6 +207,7 @@ final class ElearningRepository
 
     public function addSampleLessons(int $courseId, string $subject, int $actorId): int
     {
+        $this->assertCourseTenant($courseId);
         $pdo = $this->db->getConnection();
         try {
             $pdo->beginTransaction();
@@ -218,12 +249,16 @@ final class ElearningRepository
 
     public function updateLesson(int $lessonId, array $data, int $actorId): void
     {
+        $this->assertLessonTenant($lessonId);
         $pdo = $this->db->getConnection();
         try {
             $pdo->beginTransaction();
             $this->db->execute(
-                'UPDATE elearning_lessons SET title=?,lesson_type=?,content=?,resource_url=?,is_published=? WHERE id=?',
-                [$data['title'],$data['lesson_type'],$data['content'],$data['resource_url'],$data['is_published'],$lessonId]
+                'UPDATE elearning_lessons el JOIN elearning_sections es ON es.id=el.section_id
+                 JOIN elearning_courses ec ON ec.id=es.course_id JOIN classes c ON c.id=ec.class_id
+                 SET el.title=?,el.lesson_type=?,el.content=?,el.resource_url=?,el.is_published=?
+                 WHERE el.id=? AND c.tenant_id=?',
+                [$data['title'],$data['lesson_type'],$data['content'],$data['resource_url'],$data['is_published'],$lessonId,$this->tenantManager->tenantId()]
             );
             $this->audit($actorId, 'elearning.lesson_updated', 'Updated lesson ' . $data['title'], ['lesson_id'=>$lessonId]);
             $pdo->commit();
@@ -235,7 +270,12 @@ final class ElearningRepository
 
     public function setPublished(int $courseId, bool $published, int $actorId): void
     {
-        $this->db->execute('UPDATE elearning_courses SET is_published=? WHERE id=?', [$published ? 1 : 0, $courseId]);
+        $this->assertCourseTenant($courseId);
+        $this->db->execute(
+            'UPDATE elearning_courses ec JOIN classes c ON c.id=ec.class_id
+             SET ec.is_published=? WHERE ec.id=? AND c.tenant_id=?',
+            [$published ? 1 : 0, $courseId, $this->tenantManager->tenantId()]
+        );
         $this->audit($actorId, $published ? 'elearning.course_published' : 'elearning.course_unpublished', $published ? 'Published a course.' : 'Unpublished a course.', ['course_id'=>$courseId]);
     }
 
@@ -245,8 +285,9 @@ final class ElearningRepository
             'SELECT el.id AS lesson_id,el.title AS lesson_title,el.is_published AS lesson_published,
                     es.course_id,ec.teacher_id,ec.is_published AS course_published
              FROM elearning_lessons el JOIN elearning_sections es ON es.id=el.section_id
-             JOIN elearning_courses ec ON ec.id=es.course_id WHERE el.id=? LIMIT 1',
-            [$lessonId]
+             JOIN elearning_courses ec ON ec.id=es.course_id JOIN classes c ON c.id=ec.class_id
+             WHERE el.id=? AND c.tenant_id=? LIMIT 1',
+            [$lessonId, $this->tenantManager->tenantId()]
         );
     }
 
@@ -254,12 +295,12 @@ final class ElearningRepository
     {
         return (bool)$this->db->queryOne(
             'SELECT 1 AS assigned FROM classes c
-             WHERE c.id=? AND (c.teacher_id=? OR EXISTS (
+             WHERE c.id=? AND c.tenant_id=? AND (c.teacher_id=? OR EXISTS (
                  SELECT 1 FROM subject_teachers st
                  WHERE st.teacher_id=? AND st.subject_id=c.subject_id AND st.grade_id=c.grade_id
                    AND st.academic_year=c.academic_year AND (st.stream_id IS NULL OR st.stream_id=c.stream_id)
              )) LIMIT 1',
-            [$classId,$teacherId,$teacherId]
+            [$classId,$this->tenantManager->tenantId(),$teacherId,$teacherId]
         );
     }
 
@@ -267,17 +308,25 @@ final class ElearningRepository
     {
         return (bool)$this->db->queryOne(
             'SELECT 1 AS assigned FROM elearning_courses ec JOIN classes c ON c.id=ec.class_id
-             WHERE ec.id=? AND (c.teacher_id=? OR EXISTS (
+             WHERE ec.id=? AND c.tenant_id=? AND (c.teacher_id=? OR EXISTS (
                  SELECT 1 FROM subject_teachers st
                  WHERE st.teacher_id=? AND st.subject_id=c.subject_id AND st.grade_id=c.grade_id
                    AND st.academic_year=c.academic_year AND (st.stream_id IS NULL OR st.stream_id=c.stream_id)
              )) LIMIT 1',
-            [$courseId,$teacherId,$teacherId]
+            [$courseId,$this->tenantManager->tenantId(),$teacherId,$teacherId]
         );
     }
 
     public function createMaterial(array $data): int
     {
+        $lessonId = (int)$data['lesson_id'];
+        $this->assertLessonTenant($lessonId);
+        if (!$this->db->queryOne(
+            'SELECT id FROM users WHERE id=? AND tenant_id=?',
+            [(int)$data['uploaded_by'], $this->tenantManager->tenantId()]
+        )) {
+            throw new RuntimeException('Material uploader does not belong to the current tenant.');
+        }
         $pdo = $this->db->getConnection();
         try {
             $pdo->beginTransaction();
@@ -285,7 +334,7 @@ final class ElearningRepository
                 'INSERT INTO elearning_materials
                  (lesson_id,display_name,storage_name,file_extension,mime_type,media_type,file_size,uploaded_by)
                  VALUES (?,?,?,?,?,?,?,?)',
-                [$data['lesson_id'],$data['display_name'],$data['storage_name'],$data['file_extension'],
+                [$lessonId,$data['display_name'],$data['storage_name'],$data['file_extension'],
                  $data['mime_type'],$data['media_type'],$data['file_size'],$data['uploaded_by']]
             );
             $id = (int)$this->db->lastInsertId();
@@ -308,17 +357,28 @@ final class ElearningRepository
                     el.is_published AS lesson_published,es.course_id,ec.is_published AS course_published,ec.teacher_id
              FROM elearning_materials m JOIN elearning_lessons el ON el.id=m.lesson_id
              JOIN elearning_sections es ON es.id=el.section_id JOIN elearning_courses ec ON ec.id=es.course_id
-             WHERE m.id=? AND m.is_active=1 LIMIT 1',
-            [$id]
+             JOIN classes c ON c.id=ec.class_id
+             WHERE m.id=? AND m.is_active=1 AND c.tenant_id=? LIMIT 1',
+            [$id, $this->tenantManager->tenantId()]
         );
     }
 
     public function removeMaterial(int $id, int $actorId): void
     {
+        if (!$this->material($id)) {
+            throw new RuntimeException('Material does not belong to the current tenant.');
+        }
         $pdo = $this->db->getConnection();
         try {
             $pdo->beginTransaction();
-            $this->db->execute('UPDATE elearning_materials SET is_active=0,removed_at=NOW(),removed_by=? WHERE id=? AND is_active=1', [$actorId,$id]);
+            $this->db->execute(
+                'UPDATE elearning_materials m JOIN elearning_lessons el ON el.id=m.lesson_id
+                 JOIN elearning_sections es ON es.id=el.section_id JOIN elearning_courses ec ON ec.id=es.course_id
+                 JOIN classes c ON c.id=ec.class_id
+                 SET m.is_active=0,m.removed_at=NOW(),m.removed_by=?
+                 WHERE m.id=? AND m.is_active=1 AND c.tenant_id=?',
+                [$actorId,$id,$this->tenantManager->tenantId()]
+            );
             $this->audit($actorId, 'elearning.material_removed', 'Removed a lesson material from learner access.', ['material_id'=>$id]);
             $pdo->commit();
         } catch (Throwable $exception) {
@@ -346,6 +406,14 @@ final class ElearningRepository
         ) ?? ['courses'=>0,'published_courses'=>0,'lessons'=>0,'learners'=>0,'active_teachers'=>0];
     }
 
+    public function activeTeacherCount(): int
+    {
+        return (int)($this->db->queryOne(
+            'SELECT COUNT(*) AS total FROM teachers WHERE tenant_id=? AND is_active=1 AND deleted_at IS NULL',
+            [$this->tenantManager->tenantId()]
+        )['total'] ?? 0);
+    }
+
     public function recentLessons(array $user, ?int $teacherId, bool $manageAll, int $limit = 8): array
     {
         [$scope, $params] = $this->scope($user, $teacherId, $manageAll, 'c');
@@ -357,7 +425,9 @@ final class ElearningRepository
                     s.name AS subject_name,g.name AS grade_name,st.name AS stream_name
              FROM elearning_lessons el JOIN elearning_sections es ON es.id=el.section_id
              JOIN elearning_courses ec ON ec.id=es.course_id JOIN classes c ON c.id=ec.class_id
-             JOIN subjects s ON s.id=c.subject_id JOIN grades g ON g.id=c.grade_id JOIN streams st ON st.id=c.stream_id
+             JOIN subjects s ON s.id=c.subject_id AND s.tenant_id=c.tenant_id
+             JOIN grades g ON g.id=c.grade_id AND g.tenant_id=c.tenant_id
+             JOIN streams st ON st.id=c.stream_id AND st.tenant_id=c.tenant_id
              WHERE ' . $scope . ' ORDER BY el.created_at DESC,el.id DESC LIMIT ' . $limit,
             $params
         );
@@ -380,9 +450,9 @@ final class ElearningRepository
              JOIN elearning_sections es ON es.id=el.section_id
              JOIN elearning_courses ec ON ec.id=es.course_id
              JOIN classes c ON c.id=ec.class_id
-             JOIN subjects s ON s.id=c.subject_id
-             JOIN grades g ON g.id=c.grade_id
-             JOIN streams st ON st.id=c.stream_id
+             JOIN subjects s ON s.id=c.subject_id AND s.tenant_id=c.tenant_id
+             JOIN grades g ON g.id=c.grade_id AND g.tenant_id=c.tenant_id
+             JOIN streams st ON st.id=c.stream_id AND st.tenant_id=c.tenant_id
              WHERE m.is_active=1 AND ' . $scope . '
              ORDER BY m.created_at DESC,m.id DESC LIMIT ' . $limit,
             $params
@@ -391,32 +461,77 @@ final class ElearningRepository
 
     private function scope(array $user, ?int $teacherId, bool $manageAll, string $classAlias): array
     {
-        if ($manageAll) return ['1=1', []];
+        $scope = "{$classAlias}.tenant_id=?";
+        $params = [$this->tenantManager->tenantId()];
+        if ($manageAll) return [$scope, $params];
         $role = strtolower(trim((string)($user['role_name'] ?? '')));
-        if (str_contains($role, 'teacher')) return $teacherId ? ["({$classAlias}.teacher_id=? OR EXISTS (
+        if (str_contains($role, 'teacher')) return $teacherId ? ["{$scope} AND ({$classAlias}.teacher_id=? OR EXISTS (
             SELECT 1 FROM subject_teachers assigned
             WHERE assigned.teacher_id=? AND assigned.subject_id={$classAlias}.subject_id
               AND assigned.grade_id={$classAlias}.grade_id AND assigned.academic_year={$classAlias}.academic_year
               AND (assigned.stream_id IS NULL OR assigned.stream_id={$classAlias}.stream_id)
-        ))", [$teacherId,$teacherId]] : ['1=0', []];
+        ))", array_merge($params, [$teacherId,$teacherId])] : ['1=0', []];
         if (str_contains($role, 'student')) {
-            return ["EXISTS (SELECT 1 FROM class_enrollments ce_scope JOIN students s_scope ON s_scope.id=ce_scope.student_id
-                             WHERE ce_scope.class_id={$classAlias}.id AND ce_scope.status='Enrolled' AND s_scope.portal_user_id=? AND s_scope.deleted_at IS NULL)", [(int)$user['id']]];
+            return ["{$scope} AND EXISTS (SELECT 1 FROM class_enrollments ce_scope JOIN students s_scope ON s_scope.id=ce_scope.student_id
+                             WHERE ce_scope.class_id={$classAlias}.id AND s_scope.tenant_id={$classAlias}.tenant_id
+                               AND ce_scope.status='Enrolled' AND s_scope.portal_user_id=? AND s_scope.deleted_at IS NULL)",
+                array_merge($params, [(int)$user['id']])];
         }
         if (str_contains($role, 'parent')) {
-            return ["EXISTS (SELECT 1 FROM class_enrollments ce_scope JOIN students s_scope ON s_scope.id=ce_scope.student_id
-                             WHERE ce_scope.class_id={$classAlias}.id AND ce_scope.status='Enrolled' AND s_scope.deleted_at IS NULL
+            return ["{$scope} AND EXISTS (SELECT 1 FROM class_enrollments ce_scope JOIN students s_scope ON s_scope.id=ce_scope.student_id
+                             WHERE ce_scope.class_id={$classAlias}.id AND s_scope.tenant_id={$classAlias}.tenant_id
+                               AND ce_scope.status='Enrolled' AND s_scope.deleted_at IS NULL
                                AND (LOWER(TRIM(s_scope.father_email))=LOWER(TRIM(?)) OR LOWER(TRIM(s_scope.mother_email))=LOWER(TRIM(?)) OR LOWER(TRIM(s_scope.guardian_email))=LOWER(TRIM(?))))",
-                [(string)$user['email'],(string)$user['email'],(string)$user['email']]];
+                array_merge($params, [(string)$user['email'],(string)$user['email'],(string)$user['email']])];
         }
         return ['1=0', []];
     }
 
+    private function assertCourseTenant(int $courseId): void
+    {
+        if (!$this->db->queryOne(
+            'SELECT ec.id FROM elearning_courses ec JOIN classes c ON c.id=ec.class_id
+             WHERE ec.id=? AND c.tenant_id=?',
+            [$courseId, $this->tenantManager->tenantId()]
+        )) {
+            throw new RuntimeException('Course does not belong to the current tenant.');
+        }
+    }
+
+    private function assertSectionTenant(int $sectionId): void
+    {
+        if (!$this->db->queryOne(
+            'SELECT es.id FROM elearning_sections es JOIN elearning_courses ec ON ec.id=es.course_id
+             JOIN classes c ON c.id=ec.class_id WHERE es.id=? AND c.tenant_id=?',
+            [$sectionId, $this->tenantManager->tenantId()]
+        )) {
+            throw new RuntimeException('Course section does not belong to the current tenant.');
+        }
+    }
+
+    private function assertLessonTenant(int $lessonId): void
+    {
+        if (!$this->db->queryOne(
+            'SELECT el.id FROM elearning_lessons el JOIN elearning_sections es ON es.id=el.section_id
+             JOIN elearning_courses ec ON ec.id=es.course_id JOIN classes c ON c.id=ec.class_id
+             WHERE el.id=? AND c.tenant_id=?',
+            [$lessonId, $this->tenantManager->tenantId()]
+        )) {
+            throw new RuntimeException('Lesson does not belong to the current tenant.');
+        }
+    }
+
     private function audit(int $actorId, string $action, string $description, array $metadata): void
     {
-        $this->db->execute(
-            'INSERT INTO audit_logs (user_id,action,description,metadata,ip_address,user_agent) VALUES (?,?,?,?,?,?)',
-            [$actorId,$action,$description,json_encode($metadata),$_SERVER['REMOTE_ADDR'] ?? null,substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''),0,255)]
+        $inserted = $this->db->execute(
+            'INSERT INTO audit_logs (tenant_id,user_id,action,description,metadata,ip_address,user_agent)
+             SELECT ?,?,?,?,?,?,? FROM users WHERE id=? AND tenant_id=?',
+            [$this->tenantManager->tenantId(),$actorId,$action,$description,json_encode($metadata),
+             $_SERVER['REMOTE_ADDR'] ?? null,substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''),0,255),
+             $actorId,$this->tenantManager->tenantId()]
         );
+        if ($inserted !== 1) {
+            throw new RuntimeException('Audit actor does not belong to the current tenant.');
+        }
     }
 }

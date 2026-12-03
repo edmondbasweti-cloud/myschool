@@ -1,0 +1,16 @@
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteBase /myschool/
+
+    # Block sensitive files at root
+    RewriteRule ^(\.env|config\.php|composer\.(json|lock))$ - [F,L]
+
+    # Serve real static assets from public/ transparently
+    RewriteCond %{DOCUMENT_ROOT}/myschool/public/$1 -f
+    RewriteRule ^(.+)$ public/$1 [L]
+
+    # Everything else goes to public/index.php (URI stays as-is for the router)
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^ public/index.php [L]
+</IfModule>

@@ -21,8 +21,8 @@
 <body>
 <main>
     <h1>Install multitenant platform tables</h1>
-    <p>This local setup tool creates the registry database <strong><?= htmlspecialchars($database) ?></strong>, then installs tenant, analytics, and billing tables. It is safe to rerun for missing tables.</p>
-    <div class="warning"><strong>Before continuing:</strong> MySQL must be running, and the registry database user in your <code>.env</code> must have permission to create databases and tables. The installer also adds the default platform administrator account; change its seeded password immediately after setup.</div>
+    <p>This local setup tool installs tenant, analytics, and billing tables into the shared database <strong><?= htmlspecialchars($database) ?></strong>.</p>
+    <div class="warning"><strong>Before continuing:</strong> MySQL must be running, and the database user in your <code>.env</code> must have permission to create tables. The installer also adds the default platform administrator account; change its seeded password immediately after setup.</div>
     <?php if (!empty($success)): ?>
         <div class="success"><?= htmlspecialchars($success) ?></div>
         <p>Sign in with the seeded administrator account:</p>
@@ -36,7 +36,7 @@
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(\E2060\Middleware\CsrfMiddleware::token()) ?>">
         <label>
             <input type="checkbox" name="confirm_install" value="yes" required>
-            <span>I understand this will create or update platform tables in the configured registry database.</span>
+            <span>I understand this will create or update platform tables in the shared database.</span>
         </label>
         <button type="submit">Install registry tables</button>
     </form>

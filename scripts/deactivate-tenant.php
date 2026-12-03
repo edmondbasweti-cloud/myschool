@@ -33,11 +33,11 @@ if (!$slug) {
 }
 
 $manager = new TenantManager([
-    'host'     => $_ENV['REGISTRY_DB_HOST']     ?? 'localhost',
-    'port'     => (int)($_ENV['REGISTRY_DB_PORT'] ?? 3306),
-    'database' => $_ENV['REGISTRY_DB_NAME']     ?? 'ebas_registry',
-    'username' => $_ENV['REGISTRY_DB_USERNAME'] ?? $_ENV['DB_USERNAME'] ?? 'root',
-    'password' => $_ENV['REGISTRY_DB_PASSWORD'] ?? $_ENV['DB_PASSWORD'] ?? '',
+    'host'     => $_ENV['DB_HOST'] ?? 'localhost',
+    'port'     => (int)($_ENV['DB_PORT'] ?? 3306),
+    'database' => $_ENV['DB_DATABASE'] ?? 'e2060_school',
+    'username' => $_ENV['DB_USERNAME'] ?? 'root',
+    'password' => $_ENV['DB_PASSWORD'] ?? '',
 ]);
 
 // Find the tenant

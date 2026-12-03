@@ -370,6 +370,7 @@ class SuperAdminController extends Controller
             'tenants' => $tenants,
             'summary' => $summary,
             'baseDomain' => $_ENV['SAAS_BASE_DOMAIN'] ?? '',
+            'databaseName' => $_ENV['DB_DATABASE'] ?? 'e2060_school',
             'success' => $this->session->getFlash('success'),
             'error'   => $this->session->getFlash('error'),
             'credential' => $this->session->getFlash('credential'),
@@ -426,6 +427,7 @@ class SuperAdminController extends Controller
         return $this->view('super-admin/edit-tenant', [
             'title' => 'Edit School — EBAS Platform',
             'tenant' => $tenant,
+            'databaseName' => $_ENV['DB_DATABASE'] ?? 'e2060_school',
             'profile' => $profile,
             'plans' => $plans,
             'success' => $this->session->getFlash('success'),
@@ -592,15 +594,12 @@ class SuperAdminController extends Controller
     {
         $this->requireSuperAdmin();
 
-        $name     = trim($_POST['name'] ?? '');
-        $slug     = strtolower(preg_replace('/[^a-z0-9]+/i', '-', trim($_POST['slug'] ?? '')));
-        $plan     = $this->postString('plan') ?: 'free_trial';
-        $adminName = trim($this->postString('admin_name'));
+        $name       = trim($_POST['name'] ?? '');
+        $slug       = strtolower(preg_replace('/[^a-z0-9]+/i', '-', trim($_POST['slug'] ?? '')));
+        $plan       = $this->postString('plan') ?: 'free_trial';
+        $adminName  = trim($this->postString('admin_name'));
         $adminEmail = strtolower(trim($this->postString('admin_email')));
-        $phone = trim($this->postString('phone'));
-        $dbHost   = trim($_POST['db_host'] ?? 'localhost');
-        $dbUser   = trim($_POST['db_username'] ?? 'root');
-        $dbPass   = $_POST['db_password'] ?? '';
+        $phone      = trim($this->postString('phone'));
 
         if (!$this->validSchoolDetails($name, $slug, $adminName, $adminEmail)) {
             $this->session->flash('error', 'Enter a valid school name, URL slug, school administrator name, and login email.');
@@ -615,15 +614,12 @@ class SuperAdminController extends Controller
 
         try {
             $result = $this->provisionSchool([
-                'name' => $name,
-                'slug' => $slug,
-                'plan' => $plan,
-                'admin_name' => $adminName,
+                'name'        => $name,
+                'slug'        => $slug,
+                'plan'        => $plan,
+                'admin_name'  => $adminName,
                 'admin_email' => $adminEmail,
-                'phone' => $phone,
-                'db_host' => $dbHost,
-                'db_username' => $dbUser,
-                'db_password' => $dbPass,
+                'phone'       => $phone,
             ]);
             $guideDelivery = $this->userGuideEmails->send(
                 $adminEmail,
@@ -782,15 +778,12 @@ class SuperAdminController extends Controller
 
         try {
             $result = $this->provisionSchool([
-                'name' => (string)$request['school_name'],
-                'slug' => (string)$request['slug'],
-                'plan' => (string)$request['plan_code'],
-                'admin_name' => (string)$request['admin_name'],
-                'admin_email' => (string)$request['admin_email'],
-                'phone' => '',
-                'db_host' => $_ENV['DB_HOST'] ?? 'localhost',
-                'db_username' => $_ENV['DB_USERNAME'] ?? 'root',
-                'db_password' => $_ENV['DB_PASSWORD'] ?? '',
+                'name'                  => (string)$request['school_name'],
+                'slug'                  => (string)$request['slug'],
+                'plan'                  => (string)$request['plan_code'],
+                'admin_name'            => (string)$request['admin_name'],
+                'admin_email'           => (string)$request['admin_email'],
+                'phone'                 => '',
                 'registration_approval' => true,
             ]);
         } catch (Throwable $e) {
@@ -1126,15 +1119,7 @@ class SuperAdminController extends Controller
             $dashboard = $this->platformSecurity->dashboard($period, $outcome, $search);
         } catch (Throwable $exception) {
             error_log('Unable to load platform security monitor: ' . $exception->getMessage());
-            $dashboard = [
-                'summary' => [],
-                'events' => [],
-                'total' => 0,
-                'period' => in_array($period, ['24h', '7d', '30d', 'all'], true) ? $period : '7d',
-                'outcome' => in_array($outcome, ['all', 'success', 'failure', 'warning', 'info'], true) ? $outcome : 'all',
-                'search' => mb_substr($search, 0, 100),
-                'checks' => [],
-            ];
+            $dashboard = [];
             $securityError = 'Security monitoring storage is unavailable. Apply the latest registry migrations and verify the database connection.';
         }
 
@@ -1537,6 +1522,11 @@ class SuperAdminController extends Controller
     {
         $this->requireSuperAdmin();
         $usage = $this->analytics->getAllTenantsUsage();
+        $moduleUsage = $this->analytics->getAllTenantsModuleUsage();
+        foreach ($usage as &$tenantUsage) {
+            $tenantUsage['module_usage'] = $moduleUsage[(int)$tenantUsage['id']] ?? [];
+        }
+        unset($tenantUsage);
 
         return $this->view('super-admin/analytics', [
             'title' => 'Platform Analytics — EBAS Platform',
@@ -1580,7 +1570,7 @@ class SuperAdminController extends Controller
             $this->redirect('/super-admin/backups');
         }
 
-        $result = $this->backups->backupSchool($tenant['slug'], $tenant['db_name'], $tenant);
+        $result = $this->backups->backupSchool($tenant['slug'], $tenant['slug'], $tenant);
         $failures = [];
         if (isset($result['db_error'])) {
             $failures[] = 'Database: ' . $result['db_error'];
@@ -1771,6 +1761,7 @@ class SuperAdminController extends Controller
     private function provisionSchool(array $data): array
     {
         $slug = (string)$data['slug'];
+
         $available = !empty($data['registration_approval'])
             ? !$this->registrations->tenantSlugExists($slug)
             : $this->registrations->slugIsAvailable($slug);
@@ -1778,50 +1769,35 @@ class SuperAdminController extends Controller
             throw new RuntimeException('That school URL is already assigned to another school or registration.');
         }
 
-        $dbName = 'ebas_' . str_replace('-', '_', $slug);
-        $tenantId = $this->tenantManager->createTenant([
-            'slug' => $slug,
-            'name' => (string)$data['name'],
-            'db_name' => $dbName,
-            'db_host' => (string)$data['db_host'],
-            'db_username' => (string)$data['db_username'],
-            'db_password' => (string)$data['db_password'],
-            'subdomain' => $slug,
-            'plan' => (string)$data['plan'],
-            'is_active' => 1,
-        ]);
+        // Single-DB: no db_name/db_host/db_user needed — provisioner seeds into shared DB
+        $provisioner = new \E2060\Services\TenantProvisioningService();
+        $temporaryPassword = $provisioner->provision(
+            $slug,
+            (string)$data['name'],
+            [
+                'email'       => (string)$data['admin_email'],
+                'name'        => (string)$data['admin_name'],
+                'school_name' => (string)$data['name'],
+                'phone'       => (string)($data['phone'] ?? ''),
+            ]
+        );
 
-        try {
-            $provisioner = new \E2060\Services\TenantProvisioningService();
-            $temporaryPassword = $provisioner->provision(
-                $slug,
-                $dbName,
-                (string)$data['db_host'],
-                (string)$data['db_username'],
-                (string)$data['db_password'],
-                [
-                    'email' => (string)$data['admin_email'],
-                    'name' => (string)$data['admin_name'],
-                    'school_name' => (string)$data['name'],
-                    'phone' => (string)($data['phone'] ?? ''),
-                ]
-            );
-            if ($temporaryPassword === null) {
-                throw new RuntimeException('A temporary administrator password was not generated.');
-            }
-        } catch (Throwable $provisioningError) {
-            try {
-                $this->tenantManager->deleteTenantRecord($tenantId);
-            } catch (Throwable $cleanupError) {
-                throw new RuntimeException(
-                    'School provisioning failed: ' . $provisioningError->getMessage()
-                    . ' Registry cleanup also failed: ' . $cleanupError->getMessage(),
-                    0,
-                    $provisioningError
-                );
-            }
-            throw $provisioningError;
+        if ($temporaryPassword === null) {
+            throw new RuntimeException('A temporary administrator password was not generated.');
         }
+
+        // Fetch the tenant_id that was just inserted by the provisioner
+        $tenants = $this->tenantManager->allTenants();
+        $tenantId = 0;
+        foreach ($tenants as $t) {
+            if ($t['slug'] === $slug) {
+                $tenantId = (int)$t['id'];
+                break;
+            }
+        }
+
+        // Update plan
+        $this->tenantManager->updateTenantDetails($tenantId, (string)$data['name'], null, (string)$data['plan']);
 
         return ['tenant_id' => $tenantId, 'temporary_password' => $temporaryPassword];
     }

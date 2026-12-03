@@ -3,6 +3,8 @@ declare(strict_types=1);
 namespace E2060\Services;
 
 use E2060\Core\Database;
+use E2060\Core\TenantManager;
+use RuntimeException;
 
 class SmsService
 {
@@ -11,7 +13,7 @@ class SmsService
     private string $senderId;
     private string $apiUrl;
 
-    public function __construct(private Database $db)
+    public function __construct(private Database $db, private TenantManager $tenantManager)
     {
         $this->apiKey   = $_ENV['SMS_API_KEY']   ?? '';
         $this->partnerId = trim($_ENV['SMS_PARTNER_ID'] ?? '');
@@ -22,6 +24,8 @@ class SmsService
     /** Send to one or more phone numbers. Returns ['success'=>bool,'message'=>string,'count'=>int] */
     public function send(array $phones, string $message, int $sentBy): array
     {
+        $tenantId = $this->tenantManager->tenantId();
+        $this->assertSenderTenant($sentBy, $tenantId);
         $inputPhoneCount = count($phones);
         $phones  = array_filter(array_map([$this, 'normalizePhone'], $phones));
         $invalidPhoneCount = $inputPhoneCount - count($phones);
@@ -102,8 +106,8 @@ class SmsService
                 $lastError = $this->redactSecrets($lastError);
                 $logResponse = $this->redactSecrets((string)$logResponse);
                 $this->db->execute(
-                    "INSERT INTO sms_logs (phone, message, status, api_response, sent_by) VALUES (?,?,?,?,?)",
-                    [$phone, $message, $status, mb_substr((string)$logResponse, 0, 60000), $sentBy]
+                    "INSERT INTO sms_logs (tenant_id, phone, message, status, api_response, sent_by) VALUES (?,?,?,?,?,?)",
+                    [$tenantId, $phone, $message, $status, mb_substr((string)$logResponse, 0, 60000), $sentBy]
                 );
             }
         }
@@ -128,6 +132,8 @@ class SmsService
     /** Send one individually composed SMS per recipient using AdvantaSMS Send Bulk. */
     public function sendPersonalized(array $messages, int $sentBy): array
     {
+        $tenantId = $this->tenantManager->tenantId();
+        $this->assertSenderTenant($sentBy, $tenantId);
         $prepared = [];
         $invalidPhoneCount = 0;
         foreach ($messages as $entry) {
@@ -212,8 +218,8 @@ class SmsService
                 $lastError = $this->redactSecrets($lastError);
                 $logResponse = $this->redactSecrets((string)$logResponse);
                 $this->db->execute(
-                    'INSERT INTO sms_logs (phone, message, status, api_response, sent_by) VALUES (?,?,?,?,?)',
-                    [$entry['phone'], $entry['message'], $ok ? 'sent' : 'failed', mb_substr((string)$logResponse, 0, 60000), $sentBy]
+                    'INSERT INTO sms_logs (tenant_id, phone, message, status, api_response, sent_by) VALUES (?,?,?,?,?,?)',
+                    [$tenantId, $entry['phone'], $entry['message'], $ok ? 'sent' : 'failed', mb_substr((string)$logResponse, 0, 60000), $sentBy]
                 );
             }
         }
@@ -274,12 +280,14 @@ class SmsService
         return match($group) {
             'all_parents' => $this->db->query(
                 "SELECT COALESCE(NULLIF(father_phone,''), NULLIF(mother_phone,''), guardian_phone) phone
-                 FROM students WHERE deleted_at IS NULL AND status='Active'"
+                 FROM students WHERE tenant_id=? AND deleted_at IS NULL AND status='Active'",
+                [$this->tenantManager->tenantId()]
             ),
             'all_students' => [],  // students rarely have phones; extend as needed
             default => $classId ? $this->db->query(
                 "SELECT COALESCE(NULLIF(father_phone,''), NULLIF(mother_phone,''), guardian_phone) phone
-                 FROM students WHERE stream_id=? AND deleted_at IS NULL AND status='Active'", [$classId]
+                 FROM students WHERE stream_id=? AND tenant_id=? AND deleted_at IS NULL AND status='Active'",
+                [$classId, $this->tenantManager->tenantId()]
             ) : [],
         };
     }
@@ -289,7 +297,7 @@ class SmsService
     {
         if ($audience === 'parents') {
             $where = ["s.deleted_at IS NULL", "s.status='Active'", 's.is_active=1'];
-            $params = [];
+            $params = [$this->tenantManager->tenantId()];
             if ($scope === 'stream') {
                 if ($scopeId < 1) return [];
                 $where[] = 's.stream_id=?';
@@ -315,9 +323,10 @@ class SmsService
             return $this->db->query(
                 'SELECT COALESCE(NULLIF(s.father_phone,\'\'),NULLIF(s.mother_phone,\'\'),NULLIF(s.guardian_phone,\'\')) AS phone,
                         CONCAT(s.first_name,\' \',s.last_name) AS recipient_name, COALESCE(inv.balance,0) AS outstanding
-                 FROM students s JOIN grades g ON g.id=s.grade_id
-                 LEFT JOIN (SELECT student_id,SUM(GREATEST(balance,0)) AS balance FROM invoices GROUP BY student_id) inv ON inv.student_id=s.id
-                 WHERE ' . implode(' AND ', $where),
+                 FROM students s JOIN grades g ON g.id=s.grade_id AND g.tenant_id=s.tenant_id
+                 LEFT JOIN (SELECT tenant_id,student_id,SUM(GREATEST(balance,0)) AS balance FROM invoices GROUP BY tenant_id,student_id) inv
+                   ON inv.student_id=s.id AND inv.tenant_id=s.tenant_id
+                 WHERE s.tenant_id=? AND ' . implode(' AND ', $where),
                 $params
             );
         }
@@ -326,7 +335,9 @@ class SmsService
             return $this->db->query(
                 'SELECT t.phone_number AS phone, CONCAT(u.first_name,\' \',u.last_name) AS recipient_name
                  FROM teachers t JOIN users u ON u.id=t.user_id
-                 WHERE t.is_active=1 AND u.is_active=1 AND t.phone_number IS NOT NULL AND t.phone_number<>\'\''
+                 WHERE t.tenant_id=? AND u.tenant_id=t.tenant_id
+                   AND t.is_active=1 AND u.is_active=1 AND t.phone_number IS NOT NULL AND t.phone_number<>\'\'',
+                [$this->tenantManager->tenantId()]
             );
         }
 
@@ -336,13 +347,21 @@ class SmsService
             return $this->db->query(
                 'SELECT t.phone_number AS phone, CONCAT(u.first_name,\' \',u.last_name) AS recipient_name
                  FROM users u JOIN roles r ON r.id=u.role_id JOIN teachers t ON t.user_id=u.id
-                 WHERE u.is_active=1 AND t.is_active=1 AND t.phone_number IS NOT NULL AND t.phone_number<>\'\'
+                 WHERE u.tenant_id=? AND t.tenant_id=u.tenant_id
+                   AND u.is_active=1 AND t.is_active=1 AND t.phone_number IS NOT NULL AND t.phone_number<>\'\'
                    AND (r.name LIKE ? OR r.name LIKE ?)',
-                [$rolePattern,$boardPattern]
+                [$this->tenantManager->tenantId(),$rolePattern,$boardPattern]
             );
         }
 
         return [];
+    }
+
+    private function assertSenderTenant(int $senderId, int $tenantId): void
+    {
+        if (!$this->db->queryOne('SELECT id FROM users WHERE id=? AND tenant_id=?', [$senderId, $tenantId])) {
+            throw new RuntimeException('SMS sender does not belong to the current tenant.');
+        }
     }
 
     private function normalizePhone(string $phone): string

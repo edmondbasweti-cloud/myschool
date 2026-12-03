@@ -199,7 +199,7 @@ class MpesaService
 
         // Auto-record the payment into the finance system
         try {
-            $financeService = new FinanceService($this->db);
+            $financeService = new FinanceService($this->db, $this->tenantManager);
             $financeService->createPayment((int)$tx['invoice_id'], [
                 'amount'           => number_format($paidCents / 100, 2, '.', ''),
                 'payment_date'     => date('Y-m-d'),

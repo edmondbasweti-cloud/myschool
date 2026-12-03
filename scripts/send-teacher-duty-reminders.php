@@ -39,14 +39,24 @@ $log = static function (string $message) use ($logPath): void {
 };
 
 $manager = new TenantManager([
-    'host' => $_ENV['REGISTRY_DB_HOST'] ?? 'localhost',
-    'port' => (int)($_ENV['REGISTRY_DB_PORT'] ?? 3306),
-    'database' => $_ENV['REGISTRY_DB_NAME'] ?? 'ebas_registry',
-    'username' => $_ENV['REGISTRY_DB_USERNAME'] ?? $_ENV['DB_USERNAME'] ?? 'root',
-    'password' => $_ENV['REGISTRY_DB_PASSWORD'] ?? $_ENV['DB_PASSWORD'] ?? '',
+    'host' => $_ENV['DB_HOST'] ?? 'localhost',
+    'port' => (int)($_ENV['DB_PORT'] ?? 3306),
+    'database' => $_ENV['DB_DATABASE'] ?? 'e2060_school',
+    'username' => $_ENV['DB_USERNAME'] ?? 'root',
+    'password' => $_ENV['DB_PASSWORD'] ?? '',
 ]);
 $tenants = $manager->allTenants();
 $email = new EmailService();
+$database = new Database([
+    'connection' => $_ENV['DB_CONNECTION'] ?? 'mysql',
+    'host' => $_ENV['DB_HOST'] ?? 'localhost',
+    'port' => (int)($_ENV['DB_PORT'] ?? 3306),
+    'database' => $_ENV['DB_DATABASE'] ?? '',
+    'username' => $_ENV['DB_USERNAME'] ?? '',
+    'password' => $_ENV['DB_PASSWORD'] ?? '',
+    'charset' => $_ENV['DB_CHARSET'] ?? 'utf8mb4',
+    'collation' => $_ENV['DB_COLLATION'] ?? 'utf8mb4_unicode_ci',
+]);
 $totals = ['due' => 0, 'sent' => 0, 'failed' => 0, 'not_configured' => 0];
 $tenantFailures = 0;
 
@@ -62,17 +72,7 @@ foreach ($tenants as $tenant) {
     }
 
     try {
-        $database = new Database([
-            'connection' => 'mysql',
-            'host' => (string)$tenant['db_host'],
-            'port' => (int)$tenant['db_port'],
-            'database' => (string)$tenant['db_name'],
-            'username' => (string)$tenant['db_username'],
-            'password' => (string)$tenant['db_password'],
-            'charset' => 'utf8mb4',
-            'collation' => 'utf8mb4_unicode_ci',
-        ]);
-        $service = new TeacherDutyRosterReminderService($database, $email);
+        $service = new TeacherDutyRosterReminderService($database, $email, (int)$tenant['id']);
         $counts = $service->sendDue($today, $dryRun);
         foreach ($totals as $key => $value) {
             $totals[$key] += $counts[$key] ?? 0;

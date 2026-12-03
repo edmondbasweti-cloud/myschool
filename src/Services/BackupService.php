@@ -33,20 +33,21 @@ class BackupService
     // ----------------------------------------------------------------
 
     /**
-     * Backup a school's database to SQL file.
+     * Backup the shared school database (single-DB architecture).
+     * All tenant data lives in one DB — back it up once.
      */
-    public function backupDatabase(string $slug, string $dbName, array $databaseConfig = []): string
+    public function backupDatabase(string $slug, string $dbName = '', array $databaseConfig = []): string
     {
-        if (
-            !preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/i', $slug)
-            || !preg_match('/^[A-Za-z0-9_$-]+$/D', $dbName)
-        ) {
-            throw new RuntimeException('The school slug or database name is invalid for backup.');
-        }
+        // Single-DB: always use the main DB from config
+        $dbName   = $_ENV['DB_DATABASE'] ?? $dbName;
+        $host     = $_ENV['DB_HOST']     ?? 'localhost';
+        $port     = (int)($_ENV['DB_PORT'] ?? 3306);
+        $username = $_ENV['DB_USERNAME'] ?? 'root';
+        $password = $_ENV['DB_PASSWORD'] ?? '';
 
-        $port = (int)($databaseConfig['db_port'] ?? $_ENV['DB_PORT'] ?? 3306);
-        if ($port < 1 || $port > 65535) {
-            throw new RuntimeException('The school database port is invalid for backup.');
+        if (!preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/i', $slug)
+            || !preg_match('/^[A-Za-z0-9_$-]+$/D', $dbName)) {
+            throw new RuntimeException('The school slug or database name is invalid for backup.');
         }
 
         $timestamp = date('Y-m-d_His');
@@ -58,11 +59,11 @@ class BackupService
         }
 
         $optionsFile = $workDirectory . DIRECTORY_SEPARATOR . 'mysql-client.cnf';
-        $dumpPath = $workDirectory . DIRECTORY_SEPARATOR . 'database.sql';
-        $errorPath = $workDirectory . DIRECTORY_SEPARATOR . 'database-error.log';
+        $dumpPath    = $workDirectory . DIRECTORY_SEPARATOR . 'database.sql';
+        $errorPath   = $workDirectory . DIRECTORY_SEPARATOR . 'database-error.log';
 
         try {
-            $this->writeMysqlOptionsFile($databaseConfig, $optionsFile, $port);
+            $this->writeMysqlOptionsFile($host, $username, $password, $optionsFile, $port);
             $command = [
                 $this->mysqlDumpBinary(),
                 '--defaults-extra-file=' . $optionsFile,
@@ -126,16 +127,17 @@ class BackupService
      */
     public function backupAllDatabases(array $tenants): array
     {
+        // Single-DB: one backup covers all tenants
         $results = [];
-        foreach ($tenants as $tenant) {
-            if (!$tenant['is_active']) {
-                continue;
-            }
-
-            try {
-                $file = $this->backupDatabase($tenant['slug'], $tenant['db_name'], $tenant);
+        if (empty($tenants)) return $results;
+        $firstSlug = (string)($tenants[0]['slug'] ?? 'shared');
+        try {
+            $file = $this->backupDatabase($firstSlug);
+            foreach ($tenants as $tenant) {
                 $results[$tenant['slug']] = ['success' => true, 'file' => $file];
-            } catch (\Throwable $e) {
+            }
+        } catch (\Throwable $e) {
+            foreach ($tenants as $tenant) {
                 $results[$tenant['slug']] = ['success' => false, 'error' => $e->getMessage()];
             }
         }
@@ -239,22 +241,19 @@ class BackupService
     /**
      * Complete backup: database + files for a school.
      */
-    public function backupSchool(string $slug, string $dbName, array $databaseConfig = []): array
+    public function backupSchool(string $slug, string $dbName = '', array $databaseConfig = []): array
     {
         $results = ['db' => null, 'files' => null];
-
         try {
-            $results['db'] = $this->backupDatabase($slug, $dbName, $databaseConfig);
+            $results['db'] = $this->backupDatabase($slug);
         } catch (\Throwable $e) {
             $results['db_error'] = $e->getMessage();
         }
-
         try {
             $results['files'] = $this->backupFiles($slug);
         } catch (\Throwable $e) {
             $results['files_error'] = $e->getMessage();
         }
-
         return $results;
     }
 
@@ -396,15 +395,12 @@ class BackupService
         return 'mysqldump';
     }
 
-    private function writeMysqlOptionsFile(array $databaseConfig, string $path, int $port): void
+    private function writeMysqlOptionsFile(string $host, string $username, string $password, string $path, int $port): void
     {
-        $host = (string)($databaseConfig['db_host'] ?? $_ENV['DB_HOST'] ?? 'localhost');
-        $username = (string)($databaseConfig['db_username'] ?? $_ENV['DB_USERNAME'] ?? 'root');
-        $password = (string)($databaseConfig['db_password'] ?? $_ENV['DB_PASSWORD'] ?? '');
         $contents = "[client]\n"
-            . 'host=' . $this->quoteMysqlOption($host) . "\n"
-            . 'port=' . $port . "\n"
-            . 'user=' . $this->quoteMysqlOption($username) . "\n"
+            . 'host='     . $this->quoteMysqlOption($host)     . "\n"
+            . 'port='     . $port                              . "\n"
+            . 'user='     . $this->quoteMysqlOption($username) . "\n"
             . 'password=' . $this->quoteMysqlOption($password) . "\n";
 
         $handle = fopen($path, 'xb');

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace E2060\Repositories;
 
 use E2060\Core\Database;
+use E2060\Core\TenantManager;
 
 /**
  * Audit Log Repository
@@ -15,7 +16,7 @@ class AuditLogRepository
 {
     private Database $db;
 
-    public function __construct(Database $db)
+    public function __construct(Database $db, private TenantManager $tenantManager)
     {
         $this->db = $db;
     }
@@ -31,12 +32,13 @@ class AuditLogRepository
     ): void {
         $sql = "
             INSERT INTO audit_logs (
-                user_id, action, description, metadata,
+                tenant_id, user_id, action, description, metadata,
                 ip_address, user_agent, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, NOW())
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())
         ";
         
         $this->db->execute($sql, [
+            $this->currentTenantId(),
             $userId,
             $action,
             $description,
@@ -56,12 +58,13 @@ class AuditLogRepository
     ): void {
         $sql = "
             INSERT INTO audit_logs (
-                user_id, action, description, metadata,
+                tenant_id, user_id, action, description, metadata,
                 ip_address, user_agent, created_at
-            ) VALUES (NULL, ?, ?, ?, ?, ?, NOW())
+            ) VALUES (?, NULL, ?, ?, ?, ?, ?, NOW())
         ";
         
         $this->db->execute($sql, [
+            $this->currentTenantId(),
             $action,
             $description,
             json_encode($metadata),
@@ -80,13 +83,14 @@ class AuditLogRepository
         $sql = "
             SELECT al.*, u.email as user_email, u.first_name, u.last_name
             FROM audit_logs al
-            LEFT JOIN users u ON al.user_id = u.id
+            LEFT JOIN users u ON al.user_id = u.id AND u.tenant_id=al.tenant_id
         ";
         
-        $params = [];
+        $params = [$this->tenantManager->tenantId()];
+        $sql .= ' WHERE al.tenant_id = ?';
         
         if ($userId !== null) {
-            $sql .= " WHERE al.user_id = ?";
+            $sql .= " AND al.user_id = ?";
             $params[] = $userId;
         }
         
@@ -102,15 +106,20 @@ class AuditLogRepository
      */
     public function count(?int $userId = null): int
     {
-        $sql = "SELECT COUNT(*) as total FROM audit_logs";
-        $params = [];
+        $sql = "SELECT COUNT(*) as total FROM audit_logs WHERE tenant_id = ?";
+        $params = [$this->tenantManager->tenantId()];
         
         if ($userId !== null) {
-            $sql .= " WHERE user_id = ?";
+            $sql .= " AND user_id = ?";
             $params[] = $userId;
         }
         
         $result = $this->db->queryOne($sql, $params);
         return (int)($result['total'] ?? 0);
+    }
+
+    private function currentTenantId(): ?int
+    {
+        return $this->tenantManager->hasTenant() ? $this->tenantManager->tenantId() : null;
     }
 }

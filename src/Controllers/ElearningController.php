@@ -30,7 +30,7 @@ final class ElearningController extends Controller
         $manageAll = $this->permissions->can('elearning.manage_all');
         $stats = $this->elearning->dashboardStats($user, $teacherId, $manageAll);
         if ($manageAll) {
-            $stats['active_teachers'] = (int)($this->db->queryOne('SELECT COUNT(*) AS total FROM teachers WHERE is_active=1 AND deleted_at IS NULL')['total'] ?? 0);
+            $stats['active_teachers'] = $this->elearning->activeTeacherCount();
         } elseif ($teacherId !== null && str_contains(strtolower((string)$user['role_name']), 'teacher')) {
             $stats['active_teachers'] = 1;
         }

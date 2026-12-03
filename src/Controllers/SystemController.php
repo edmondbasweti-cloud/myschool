@@ -9,6 +9,7 @@ use E2060\Services\SchoolInformationService;
 use E2060\Services\MpesaConfigurationService;
 use E2060\Services\UserGuideEmailService;
 use E2060\Core\Database;
+use E2060\Core\TenantManager;
 use E2060\Repositories\MessageRepository;
 use E2060\Security\TemporaryPasswordGenerator;
 use E2060\Services\SmsService;
@@ -25,6 +26,7 @@ class SystemController extends Controller
     public function __construct(
         private AuthService $auth,
         private Database $db,
+        private TenantManager $tenantManager,
         private SchoolInformationService $schoolInformation,
         private PermissionService $permissions,
         private MessageRepository $messages,
@@ -40,10 +42,15 @@ class SystemController extends Controller
     public function roles(): string
     {
         if (!$this->permissions->can('roles.view')) { http_response_code(403); return 'Access denied'; }
-        $roles = $this->db->query('SELECT id, name, description FROM roles ORDER BY name');
+        $tenantId = $this->tenantManager->tenantId();
+        $roles = $this->db->query('SELECT id, name, description FROM roles WHERE tenant_id=? ORDER BY name', [$tenantId]);
         $permissions = $this->db->query('SELECT id, permission_key, name, category FROM permissions ORDER BY category, name');
         $assigned = [];
-        foreach ($this->db->query('SELECT role_id, permission_id FROM role_permissions') as $row) {
+        foreach ($this->db->query(
+            'SELECT rp.role_id, rp.permission_id FROM role_permissions rp
+             JOIN roles r ON r.id=rp.role_id WHERE r.tenant_id=?',
+            [$tenantId]
+        ) as $row) {
             $assigned[(int)$row['role_id']][] = (int)$row['permission_id'];
         }
         $user = $this->auth->getCurrentUser();
@@ -62,7 +69,10 @@ class SystemController extends Controller
             $this->redirect('/system/roles');
         }
         try {
-            $this->db->execute('INSERT INTO roles (name, description) VALUES (?, ?)', [$name, $description ?: null]);
+            $this->db->execute(
+                'INSERT INTO roles (tenant_id, name, description) VALUES (?, ?, ?)',
+                [$this->tenantManager->tenantId(), $name, $description ?: null]
+            );
             $this->recordRoleAudit('role.created', 'Created role ' . $name);
             $_SESSION['user_message'] = ['type' => 'success', 'text' => 'Role created. Assign permissions below.'];
         } catch (Throwable $e) {
@@ -75,7 +85,10 @@ class SystemController extends Controller
     {
         if (!$this->permissions->can('roles.manage')) { http_response_code(403); exit('Access denied'); }
         $roleId = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT);
-        $role = $roleId ? $this->db->queryOne('SELECT id, name FROM roles WHERE id=?', [$roleId]) : null;
+        $role = $roleId ? $this->db->queryOne(
+            'SELECT id, name FROM roles WHERE id=? AND tenant_id=?',
+            [$roleId, $this->tenantManager->tenantId()]
+        ) : null;
         if (!$role || in_array(strtolower($role['name']), ['superadmin', 'super admin'], true)) {
             http_response_code(403); exit('Superadmin permissions are protected.');
         }
@@ -91,9 +104,18 @@ class SystemController extends Controller
         $pdo = $this->db->getConnection();
         try {
             $pdo->beginTransaction();
-            $this->db->execute('DELETE FROM role_permissions WHERE role_id=?', [$roleId]);
+            $this->db->execute(
+                'DELETE rp FROM role_permissions rp JOIN roles r ON r.id=rp.role_id
+                 WHERE rp.role_id=? AND r.tenant_id=?',
+                [$roleId, $this->tenantManager->tenantId()]
+            );
             foreach ($validIds as $permissionId) {
-                $this->db->execute('INSERT IGNORE INTO role_permissions (role_id, permission_id) SELECT ?, id FROM permissions WHERE id=?', [$roleId, $permissionId]);
+                $this->db->execute(
+                    'INSERT IGNORE INTO role_permissions (role_id, permission_id)
+                     SELECT r.id, p.id FROM roles r JOIN permissions p ON p.id=?
+                     WHERE r.id=? AND r.tenant_id=?',
+                    [$permissionId, $roleId, $this->tenantManager->tenantId()]
+                );
             }
             $pdo->commit();
             $this->recordRoleAudit('role.permissions_updated', 'Updated permissions for role ' . $role['name']);
@@ -110,8 +132,8 @@ class SystemController extends Controller
     private function recordRoleAudit(string $action, string $description): void
     {
         $actor = $this->auth->getCurrentUser();
-        $this->db->execute('INSERT INTO audit_logs (user_id, action, description, ip_address, user_agent) VALUES (?, ?, ?, ?, ?)', [
-            (int)$actor['id'], $action, $description, $_SERVER['REMOTE_ADDR'] ?? null,
+        $this->db->execute('INSERT INTO audit_logs (tenant_id, user_id, action, description, ip_address, user_agent) VALUES (?, ?, ?, ?, ?, ?)', [
+            $this->tenantManager->tenantId(), (int)$actor['id'], $action, $description, $_SERVER['REMOTE_ADDR'] ?? null,
             substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255),
         ]);
     }
@@ -123,10 +145,11 @@ class SystemController extends Controller
         $roleId = (int)($_GET['role'] ?? 0);
         $page   = max(1, (int)($_GET['page'] ?? 1));
         $limit  = 20; $offset = ($page - 1) * $limit;
-        $where  = ['u.deleted_at IS NULL']; $params = [];
+        $where  = ['u.tenant_id=?', 'u.deleted_at IS NULL'];
+        $params = [$this->tenantManager->tenantId()];
         if ($search) {
             $where[] = "(u.first_name LIKE ? OR u.last_name LIKE ? OR u.email LIKE ?
-                         OR EXISTS (SELECT 1 FROM students ss WHERE ss.portal_user_id=u.id AND ss.admission_number LIKE ?))";
+                         OR EXISTS (SELECT 1 FROM students ss WHERE ss.portal_user_id=u.id AND ss.tenant_id=u.tenant_id AND ss.admission_number LIKE ?))";
             $params = array_merge($params, ["%$search%","%$search%","%$search%","%$search%"]);
         }
         if ($roleId) { $where[] = "u.role_id=?"; $params[] = $roleId; }
@@ -134,15 +157,22 @@ class SystemController extends Controller
         $total = (int)($this->db->queryOne("SELECT COUNT(*) c FROM users u WHERE $w", $params)['c'] ?? 0);
         $users = $this->db->query(
             "SELECT u.*, r.name AS role_name, s.id AS linked_student_id, s.admission_number AS linked_student_admission
-             FROM users u JOIN roles r ON r.id=u.role_id LEFT JOIN students s ON s.portal_user_id=u.id
+             FROM users u JOIN roles r ON r.id=u.role_id AND r.tenant_id=u.tenant_id
+             LEFT JOIN students s ON s.portal_user_id=u.id AND s.tenant_id=u.tenant_id
              WHERE $w ORDER BY u.first_name LIMIT $limit OFFSET $offset", $params
         );
-        $roles = $this->db->query("SELECT * FROM roles ORDER BY name");
-        $students = $this->db->query("SELECT id,admission_number,first_name,last_name FROM students WHERE deleted_at IS NULL ORDER BY first_name,last_name");
+        $tenantId = $this->tenantManager->tenantId();
+        $roles = $this->db->query('SELECT * FROM roles WHERE tenant_id=? ORDER BY name', [$tenantId]);
+        $students = $this->db->query(
+            'SELECT id,admission_number,first_name,last_name FROM students
+             WHERE tenant_id=? AND deleted_at IS NULL ORDER BY first_name,last_name',
+            [$tenantId]
+        );
         $availableStudents = $this->db->query(
             "SELECT id,admission_number,first_name,last_name FROM students
-             WHERE portal_user_id IS NULL AND status='Active' AND is_active=1 AND deleted_at IS NULL
-             ORDER BY first_name,last_name"
+             WHERE tenant_id=? AND portal_user_id IS NULL AND status='Active' AND is_active=1 AND deleted_at IS NULL
+             ORDER BY first_name,last_name",
+            [$tenantId]
         );
         $canCreate = $this->permissions->can('users.create');
         $canEditUsers = $this->permissions->can('users.edit');
@@ -195,7 +225,11 @@ class SystemController extends Controller
             $this->redirect('/system/users');
         }
 
-        $role = $this->db->queryOne('SELECT id, name FROM roles WHERE id=?', [$roleId]);
+        $tenantId = $this->tenantManager->tenantId();
+        $role = $this->db->queryOne(
+            'SELECT id, name FROM roles WHERE id=? AND tenant_id=?',
+            [$roleId, $tenantId]
+        );
         if (!$role || (in_array(strtolower($role['name']), ['super admin', 'superadmin'], true) && !$this->permissions->can('roles.manage'))) {
             $_SESSION['user_message'] = ['type' => 'error', 'text' => 'Select a role you are authorized to assign.'];
             $this->redirect('/system/users');
@@ -218,9 +252,9 @@ class SystemController extends Controller
             $student = $studentId && $studentId > 0
                 ? $this->db->queryOne(
                     "SELECT id,admission_number,first_name,last_name,guardian_name,guardian_email,mother_name,mother_email,father_name,father_email
-                     FROM students WHERE id=? AND portal_user_id IS NULL
+                     FROM students WHERE id=? AND tenant_id=? AND portal_user_id IS NULL
                        AND status='Active' AND is_active=1 AND deleted_at IS NULL",
-                    [$studentId]
+                    [$studentId, $tenantId]
                 )
                 : null;
             if (!$student) {
@@ -258,7 +292,7 @@ class SystemController extends Controller
             }
         }
 
-        if ($this->db->queryOne('SELECT id FROM users WHERE email=?', [$email])) {
+        if ($this->db->queryOne('SELECT id FROM users WHERE email=? AND tenant_id=?', [$email, $tenantId])) {
             $_SESSION['user_message'] = ['type' => 'error', 'text' => 'An account already uses that email address.'];
             $this->redirect('/system/users');
         }
@@ -268,16 +302,16 @@ class SystemController extends Controller
         try {
             $pdo->beginTransaction();
             $this->db->execute(
-                'INSERT INTO users (email, password_hash, first_name, last_name, role_id, is_active, include_in_payroll, must_change_password)
-                 VALUES (?, ?, ?, ?, ?, 1, ?, ?)',
-                [$email, password_hash($password, PASSWORD_ARGON2ID), $firstName, $lastName, $roleId, $includeInPayroll, $studentRole ? 1 : 0]
+                'INSERT INTO users (tenant_id, email, password_hash, first_name, last_name, role_id, is_active, include_in_payroll, must_change_password)
+                 VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)',
+                [$tenantId, $email, password_hash($password, PASSWORD_ARGON2ID), $firstName, $lastName, $roleId, $includeInPayroll, $studentRole ? 1 : 0]
             );
             $createdUserId = (int)$this->db->lastInsertId();
             if ($studentRole) {
                 $linked = $this->db->execute(
                     "UPDATE students SET portal_user_id=?
-                     WHERE id=? AND portal_user_id IS NULL AND status='Active' AND is_active=1 AND deleted_at IS NULL",
-                    [$createdUserId, (int)$student['id']]
+                     WHERE id=? AND tenant_id=? AND portal_user_id IS NULL AND status='Active' AND is_active=1 AND deleted_at IS NULL",
+                    [$createdUserId, (int)$student['id'], $tenantId]
                 );
                 if ($linked !== 1) {
                     throw new DomainException('The student record has already been linked to another account.');
@@ -285,8 +319,8 @@ class SystemController extends Controller
             }
             if (strtolower($role['name']) === 'teacher') {
                 $this->db->execute(
-                    'INSERT INTO teachers (user_id, employee_number, is_active) VALUES (?, ?, 1)',
-                    [$createdUserId, sprintf('TCH-%06d', $createdUserId)]
+                    'INSERT INTO teachers (tenant_id, user_id, employee_number, is_active) VALUES (?, ?, ?, 1)',
+                    [$tenantId, $createdUserId, sprintf('TCH-%06d', $createdUserId)]
                 );
             }
             $metadata = json_encode([
@@ -296,9 +330,10 @@ class SystemController extends Controller
                 'student_id' => $student ? (int)$student['id'] : null,
             ], JSON_THROW_ON_ERROR);
             $this->db->execute(
-                'INSERT INTO audit_logs (user_id, action, description, metadata, ip_address, user_agent)
-                 VALUES (?, ?, ?, ?, ?, ?)',
+                'INSERT INTO audit_logs (tenant_id, user_id, action, description, metadata, ip_address, user_agent)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)',
                 [
+                    $tenantId,
                     (int)$actor['id'],
                     'user.created',
                     "Created {$role['name']} account {$email}",
@@ -373,22 +408,28 @@ class SystemController extends Controller
         $id = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT);
         $target = $id ? $this->db->queryOne(
             'SELECT u.id,u.email,u.role_id,r.name AS role_name,s.id AS linked_student_id
-             FROM users u JOIN roles r ON r.id=u.role_id
-             LEFT JOIN students s ON s.portal_user_id=u.id
-             WHERE u.id=? AND u.deleted_at IS NULL',
-            [$id]
+             FROM users u JOIN roles r ON r.id=u.role_id AND r.tenant_id=u.tenant_id
+             LEFT JOIN students s ON s.portal_user_id=u.id AND s.tenant_id=u.tenant_id
+             WHERE u.id=? AND u.tenant_id=? AND u.deleted_at IS NULL',
+            [$id, $this->tenantManager->tenantId()]
         ) : null;
         $first = trim((string)($_POST['first_name'] ?? ''));
         $last = trim((string)($_POST['last_name'] ?? ''));
         $email = strtolower(trim((string)($_POST['email'] ?? '')));
         $roleId = filter_var($_POST['role_id'] ?? null, FILTER_VALIDATE_INT);
-        $role = $roleId ? $this->db->queryOne('SELECT id,name FROM roles WHERE id=?', [$roleId]) : null;
+        $role = $roleId ? $this->db->queryOne(
+            'SELECT id,name FROM roles WHERE id=? AND tenant_id=?',
+            [$roleId, $this->tenantManager->tenantId()]
+        ) : null;
         $studentId = ($_POST['student_id'] ?? '') !== '' ? filter_var($_POST['student_id'], FILTER_VALIDATE_INT) : null;
         $includeInPayrollValue = $_POST['include_in_payroll'] ?? null;
         if (!$target || $first === '' || $last === '' || mb_strlen($first) > 100 || mb_strlen($last) > 100
             || filter_var($email, FILTER_VALIDATE_EMAIL) === false || mb_strlen($email) > 255 || !$role
             || !in_array($includeInPayrollValue, ['0', '1'], true)
-            || $this->db->queryOne('SELECT id FROM users WHERE email=? AND id<>?', [$email, $id])) {
+            || $this->db->queryOne(
+                'SELECT id FROM users WHERE email=? AND id<>? AND tenant_id=?',
+                [$email, $id, $this->tenantManager->tenantId()]
+            )) {
             $_SESSION['user_message'] = ['type' => 'error', 'text' => 'User details are invalid or the email is already in use.'];
             $this->redirect('/system/users');
         }
@@ -398,9 +439,9 @@ class SystemController extends Controller
         $includeInPayroll = $studentRole ? 0 : (int)$includeInPayrollValue;
         if (!$studentRole) $studentId = null;
         if (($studentRole && (!$studentId || !$this->db->queryOne(
-            "SELECT id FROM students WHERE id=? AND (portal_user_id IS NULL OR portal_user_id=?)
+            "SELECT id FROM students WHERE id=? AND tenant_id=? AND (portal_user_id IS NULL OR portal_user_id=?)
              AND status='Active' AND is_active=1 AND deleted_at IS NULL",
-            [$studentId,$id]
+            [$studentId,$this->tenantManager->tenantId(),$id]
         )))
         ) {
             $_SESSION['user_message'] = ['type'=>'error','text'=>'Student accounts must be linked to one unassigned student record, and other roles cannot hold a student link.'];
@@ -416,7 +457,12 @@ class SystemController extends Controller
         if (($targetSuper || $roleSuper) && !$this->permissions->can('roles.manage')) {
             http_response_code(403); exit('Only Superadmin can change Superadmin accounts.');
         }
-        if ($targetSuper && !$roleSuper && (int)($this->db->queryOne("SELECT COUNT(*) AS total FROM users u JOIN roles r ON r.id=u.role_id WHERE u.is_active=1 AND u.deleted_at IS NULL AND r.name IN ('Superadmin','Super Admin')")['total'] ?? 0) <= 1) {
+        if ($targetSuper && !$roleSuper && (int)($this->db->queryOne(
+            "SELECT COUNT(*) AS total FROM users u JOIN roles r ON r.id=u.role_id AND r.tenant_id=u.tenant_id
+             WHERE u.tenant_id=? AND u.is_active=1 AND u.deleted_at IS NULL
+               AND r.name IN ('Superadmin','Super Admin')",
+            [$this->tenantManager->tenantId()]
+        )['total'] ?? 0) <= 1) {
             $_SESSION['user_message'] = ['type'=>'error','text'=>'The last active Superadmin account cannot be downgraded.']; $this->redirect('/system/users');
         }
         $pdo = $this->db->getConnection();
@@ -426,17 +472,25 @@ class SystemController extends Controller
             if ($resetToTemporary) {
                 $temporaryPassword = TemporaryPasswordGenerator::generate();
                 $this->db->execute(
-                    'UPDATE users SET first_name=?,last_name=?,email=?,role_id=?,password_hash=?,must_change_password=1,include_in_payroll=? WHERE id=?',
-                    [$first,$last,$email,$roleId,password_hash($temporaryPassword, PASSWORD_ARGON2ID),$includeInPayroll,$id]
+                    'UPDATE users SET first_name=?,last_name=?,email=?,role_id=?,password_hash=?,must_change_password=1,include_in_payroll=? WHERE id=? AND tenant_id=?',
+                    [$first,$last,$email,$roleId,password_hash($temporaryPassword, PASSWORD_ARGON2ID),$includeInPayroll,$id,$this->tenantManager->tenantId()]
                 );
             } else {
                 $this->db->execute(
-                    'UPDATE users SET first_name=?,last_name=?,email=?,role_id=?,include_in_payroll=? WHERE id=?',
-                    [$first,$last,$email,$roleId,$includeInPayroll,$id]
+                    'UPDATE users SET first_name=?,last_name=?,email=?,role_id=?,include_in_payroll=? WHERE id=? AND tenant_id=?',
+                    [$first,$last,$email,$roleId,$includeInPayroll,$id,$this->tenantManager->tenantId()]
                 );
             }
-            $this->db->execute('UPDATE students SET portal_user_id=NULL WHERE portal_user_id=?', [$id]);
-            if ($studentRole) $this->db->execute('UPDATE students SET portal_user_id=? WHERE id=?', [$id,$studentId]);
+            $this->db->execute(
+                'UPDATE students SET portal_user_id=NULL WHERE portal_user_id=? AND tenant_id=?',
+                [$id, $this->tenantManager->tenantId()]
+            );
+            if ($studentRole) {
+                $this->db->execute(
+                    'UPDATE students SET portal_user_id=? WHERE id=? AND tenant_id=?',
+                    [$id, $studentId, $this->tenantManager->tenantId()]
+                );
+            }
             $this->recordRoleAudit('user.updated', 'Updated user account ' . $email);
             $pdo->commit();
         } catch (Throwable $exception) {
@@ -472,9 +526,10 @@ class SystemController extends Controller
             "SELECT u.id,r.name AS role_name,s.id AS student_id,s.admission_number
              FROM users u JOIN roles r ON r.id=u.role_id
              JOIN students s ON s.portal_user_id=u.id
-             WHERE u.id=? AND u.deleted_at IS NULL AND LOWER(r.name)='student'
+             WHERE u.id=? AND u.tenant_id=? AND r.tenant_id=u.tenant_id
+               AND s.tenant_id=u.tenant_id AND u.deleted_at IS NULL AND LOWER(r.name)='student'
              LIMIT 1",
-            [$id]
+            [$id, $this->tenantManager->tenantId()]
         );
         if (!$target) {
             $_SESSION['user_message'] = ['type' => 'error', 'text' => 'That account is not linked to a student record.'];
@@ -486,16 +541,18 @@ class SystemController extends Controller
         try {
             $pdo->beginTransaction();
             $updated = $this->db->execute(
-                'UPDATE users SET password_hash=?,must_change_password=1,updated_at=NOW() WHERE id=? AND deleted_at IS NULL',
-                [password_hash($temporaryPassword, PASSWORD_ARGON2ID), (int)$target['id']]
+                'UPDATE users SET password_hash=?,must_change_password=1,updated_at=NOW()
+                 WHERE id=? AND tenant_id=? AND deleted_at IS NULL',
+                [password_hash($temporaryPassword, PASSWORD_ARGON2ID), (int)$target['id'], $this->tenantManager->tenantId()]
             );
             if ($updated !== 1) {
                 throw new RuntimeException('The student password was not updated.');
             }
             $this->db->execute(
-                'INSERT INTO audit_logs (user_id,action,description,metadata,ip_address,user_agent)
-                 VALUES (?,?,?,?,?,?)',
+                'INSERT INTO audit_logs (tenant_id,user_id,action,description,metadata,ip_address,user_agent)
+                 VALUES (?,?,?,?,?,?,?)',
                 [
+                    $this->tenantManager->tenantId(),
                     (int)$actor['id'],
                     'user.student_password_reset',
                     'Reset a student portal password to a one-time temporary password.',
@@ -560,8 +617,9 @@ class SystemController extends Controller
             $target = $this->db->queryOne(
                 'SELECT u.id,u.email,u.password_hash,r.name AS role_name
                  FROM users u JOIN roles r ON r.id=u.role_id
-                 WHERE u.id=? AND u.deleted_at IS NULL FOR UPDATE',
-                [(int)$id]
+                 WHERE u.id=? AND u.tenant_id=? AND r.tenant_id=u.tenant_id
+                   AND u.deleted_at IS NULL FOR UPDATE',
+                [(int)$id, $this->tenantManager->tenantId()]
             );
             if (!$target) {
                 throw new DomainException('User account not found.');
@@ -574,13 +632,15 @@ class SystemController extends Controller
                 throw new DomainException('Choose a password different from the current password.');
             }
             $this->db->execute(
-                'UPDATE users SET password_hash=?,must_change_password=1,updated_at=NOW() WHERE id=? AND deleted_at IS NULL',
-                [password_hash($password, PASSWORD_ARGON2ID), (int)$target['id']]
+                'UPDATE users SET password_hash=?,must_change_password=1,updated_at=NOW()
+                 WHERE id=? AND tenant_id=? AND deleted_at IS NULL',
+                [password_hash($password, PASSWORD_ARGON2ID), (int)$target['id'], $this->tenantManager->tenantId()]
             );
             $this->db->execute(
-                'INSERT INTO audit_logs (user_id,action,description,metadata,ip_address,user_agent)
-                 VALUES (?,?,?,?,?,?)',
+                'INSERT INTO audit_logs (tenant_id,user_id,action,description,metadata,ip_address,user_agent)
+                 VALUES (?,?,?,?,?,?,?)',
                 [
+                    $this->tenantManager->tenantId(),
                     (int)$actor['id'],
                     'user.password_reset',
                     'Reset password for user account ' . $target['email'],
@@ -617,15 +677,28 @@ class SystemController extends Controller
     {
         if (!$this->permissions->can('users.delete')) { http_response_code(403); exit('Access denied'); }
         $id = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT);
-        $target = $id ? $this->db->queryOne('SELECT u.id,u.is_active,r.name AS role_name FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=? AND u.deleted_at IS NULL', [$id]) : null;
+        $target = $id ? $this->db->queryOne(
+            'SELECT u.id,u.is_active,r.name AS role_name FROM users u
+             JOIN roles r ON r.id=u.role_id AND r.tenant_id=u.tenant_id
+             WHERE u.id=? AND u.tenant_id=? AND u.deleted_at IS NULL',
+            [$id, $this->tenantManager->tenantId()]
+        ) : null;
         if (!$target) { $_SESSION['user_message'] = ['type'=>'error','text'=>'User not found.']; $this->redirect('/system/users'); }
         if ((int)$id === (int)($_SESSION['user_id'] ?? 0)) { $_SESSION['user_message'] = ['type'=>'error','text'=>'You cannot deactivate your own account.']; $this->redirect('/system/users'); }
         $super = in_array(strtolower($target['role_name']), ['superadmin','super admin'], true);
         if ($super && !$this->permissions->can('roles.manage')) { http_response_code(403); exit('Only Superadmin can deactivate Superadmin accounts.'); }
-        if ($super && (int)($this->db->queryOne("SELECT COUNT(*) AS total FROM users u JOIN roles r ON r.id=u.role_id WHERE u.is_active=1 AND u.deleted_at IS NULL AND r.name IN ('Superadmin','Super Admin')")['total'] ?? 0) <= 1) {
+        if ($super && (int)($this->db->queryOne(
+            "SELECT COUNT(*) AS total FROM users u JOIN roles r ON r.id=u.role_id AND r.tenant_id=u.tenant_id
+             WHERE u.tenant_id=? AND u.is_active=1 AND u.deleted_at IS NULL
+               AND r.name IN ('Superadmin','Super Admin')",
+            [$this->tenantManager->tenantId()]
+        )['total'] ?? 0) <= 1) {
             $_SESSION['user_message'] = ['type'=>'error','text'=>'The last active Superadmin account cannot be deactivated.']; $this->redirect('/system/users');
         }
-        $this->db->execute('UPDATE users SET is_active=0 WHERE id=?', [$id]);
+        $this->db->execute(
+            'UPDATE users SET is_active=0 WHERE id=? AND tenant_id=?',
+            [$id, $this->tenantManager->tenantId()]
+        );
         $this->recordRoleAudit('user.deactivated', 'Deactivated user id ' . $id);
         $_SESSION['user_message'] = ['type'=>'success','text'=>'User deactivated. Their records were retained.'];
         $this->redirect('/system/users');
@@ -640,7 +713,7 @@ class SystemController extends Controller
         $action = is_string($actionInput) ? strtoupper(trim($actionInput)) : '';
         $page   = max(1, (int)($_GET['page'] ?? 1));
         $limit  = 30; $offset = ($page - 1) * $limit;
-        $where  = ['1=1']; $params = [];
+        $where  = ['al.tenant_id=?']; $params = [$this->tenantManager->tenantId()];
         if ($search) {
             $where[] = "(al.action LIKE ? OR al.description LIKE ? OR CONCAT_WS(' ', u.first_name, u.last_name) LIKE ? OR u.email LIKE ?)";
             $params = array_merge($params, ["%$search%","%$search%","%$search%","%$search%"]);
@@ -660,12 +733,13 @@ class SystemController extends Controller
         }
         $w = implode(' AND ', $where);
         $total = (int)($this->db->queryOne(
-            "SELECT COUNT(*) c FROM audit_logs al LEFT JOIN users u ON u.id=al.user_id WHERE $w",
+            "SELECT COUNT(*) c FROM audit_logs al
+             LEFT JOIN users u ON u.id=al.user_id AND u.tenant_id=al.tenant_id WHERE $w",
             $params
         )['c'] ?? 0);
         $logs  = $this->db->query(
             "SELECT al.*, CONCAT(u.first_name,' ',u.last_name) AS user_name
-             FROM audit_logs al LEFT JOIN users u ON u.id=al.user_id
+             FROM audit_logs al LEFT JOIN users u ON u.id=al.user_id AND u.tenant_id=al.tenant_id
              WHERE $w ORDER BY al.created_at DESC LIMIT $limit OFFSET $offset", $params
         );
         $totalPages = (int)ceil($total / $limit);
@@ -682,14 +756,15 @@ class SystemController extends Controller
         }
         $termDates = [];
         foreach ($this->db->query(
-            'SELECT term,start_date,end_date FROM academic_term_dates WHERE academic_year=? ORDER BY term',
-            [$academicYear]
+            'SELECT term,start_date,end_date FROM academic_term_dates
+             WHERE tenant_id=? AND academic_year=? ORDER BY term',
+            [$this->tenantManager->tenantId(), $academicYear]
         ) as $termDate) {
             $termDates[(int)$termDate['term']] = $termDate;
         }
         $termDatesMessage = $_SESSION['term_dates_message'] ?? null;
         unset($_SESSION['term_dates_message']);
-        $schoolInfo = $this->schoolInformation->get();
+        $schoolInfo = $this->tenantSchoolInformation()->get();
         $schoolInfo += [
             'name' => $_ENV['SCHOOL_NAME'] ?? $_ENV['APP_NAME'] ?? 'EBAS SOFTWARES',
             'code' => '',
@@ -819,17 +894,17 @@ class SystemController extends Controller
                 foreach ([1, 2, 3] as $term) {
                     if (!isset($configuredTerms[$term])) {
                         $this->db->execute(
-                            'DELETE FROM academic_term_dates WHERE academic_year=? AND term=?',
-                            [$academicYear, $term]
+                            'DELETE FROM academic_term_dates WHERE tenant_id=? AND academic_year=? AND term=?',
+                            [$this->tenantManager->tenantId(), $academicYear, $term]
                         );
                         continue;
                     }
 
                     $this->db->execute(
-                        'INSERT INTO academic_term_dates (academic_year,term,start_date,end_date)
-                         VALUES (?,?,?,?)
+                        'INSERT INTO academic_term_dates (tenant_id,academic_year,term,start_date,end_date)
+                         VALUES (?,?,?,?,?)
                          ON DUPLICATE KEY UPDATE start_date=VALUES(start_date),end_date=VALUES(end_date)',
-                        [$academicYear, $term, $configuredTerms[$term]['start_date'], $configuredTerms[$term]['end_date']]
+                        [$this->tenantManager->tenantId(), $academicYear, $term, $configuredTerms[$term]['start_date'], $configuredTerms[$term]['end_date']]
                     );
                 }
                 $pdo->commit();
@@ -908,7 +983,7 @@ class SystemController extends Controller
         }
 
         try {
-            $this->schoolInformation->save($information, true);
+            $this->tenantSchoolInformation()->save($information, true);
         } catch (\RuntimeException $exception) {
             error_log('Unable to save school information: ' . $exception->getMessage());
             $this->redirectWithSchoolInfoMessage('School information could not be saved. Check application storage permissions and try again.');
@@ -916,6 +991,21 @@ class SystemController extends Controller
 
         $_SESSION['school_info_message'] = 'School information saved successfully.';
         $this->redirect('/system/settings?tab=school');
+    }
+
+    private function tenantSchoolInformation(): SchoolInformationService
+    {
+        $slug = $this->tenantManager->slug();
+        if ($slug === '') {
+            return $this->schoolInformation;
+        }
+        if (!preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/i', $slug)) {
+            throw new RuntimeException('Unable to access school information because the tenant slug is invalid.');
+        }
+
+        return new SchoolInformationService(
+            BASE_PATH . '/storage/tenants/' . $slug . '/config/school.json'
+        );
     }
 
     private function redirectWithSchoolInfoMessage(string $message): never

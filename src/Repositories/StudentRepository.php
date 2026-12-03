@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace E2060\Repositories;
 
 use E2060\Core\Database;
+use E2060\Core\TenantManager;
 
 /**
  * Student Repository
@@ -15,7 +16,7 @@ class StudentRepository
 {
     private Database $db;
 
-    public function __construct(Database $db)
+    public function __construct(Database $db, private TenantManager $tenantManager)
     {
         $this->db = $db;
     }
@@ -28,12 +29,12 @@ class StudentRepository
         $sql = "
             SELECT s.*, g.name as grade_name, st.name as stream_name
             FROM students s
-            LEFT JOIN grades g ON s.grade_id = g.id
-            LEFT JOIN streams st ON s.stream_id = st.id
-            WHERE s.id = ? AND s.deleted_at IS NULL
+            LEFT JOIN grades g ON s.grade_id = g.id AND g.tenant_id=s.tenant_id
+            LEFT JOIN streams st ON s.stream_id = st.id AND st.tenant_id=s.tenant_id
+            WHERE s.id = ? AND s.tenant_id = ? AND s.deleted_at IS NULL
         ";
         
-        return $this->db->queryOne($sql, [$id]);
+        return $this->db->queryOne($sql, [$id, $this->tenantManager->tenantId()]);
     }
 
     /** Released assessment marks for a student's profile. */
@@ -51,14 +52,16 @@ class StudentRepository
              JOIN assessment_types at ON at.id=a.assessment_type_id
              LEFT JOIN assessment_submissions submission
                ON submission.assessment_id=a.id AND submission.class_id=c.id
-             WHERE sm.student_id=? AND sm.is_marked=1 AND a.status <> 'Cancelled'
+             WHERE sm.student_id=? AND sm.tenant_id=? AND a.tenant_id=sm.tenant_id
+               AND c.tenant_id=sm.tenant_id AND sub.tenant_id=sm.tenant_id
+               AND at.tenant_id=sm.tenant_id AND sm.is_marked=1 AND a.status <> 'Cancelled'
                AND (submission.status IN ('Approved','Locked') OR a.is_locked=1)
                AND NOT EXISTS (
                    SELECT 1 FROM elearning_online_exams online_exam
                    WHERE online_exam.assessment_id=a.id
                )
              ORDER BY a.assessment_date DESC, a.id DESC, sub.name",
-            [$studentId]
+            [$studentId, $this->tenantManager->tenantId()]
         );
     }
 
@@ -73,10 +76,12 @@ class StudentRepository
              JOIN elearning_online_exams exam ON exam.id=attempt.exam_id
              JOIN elearning_courses course ON course.id=exam.course_id
              JOIN classes c ON c.id=course.class_id
+             JOIN students student ON student.id=attempt.student_id AND student.tenant_id=?
              JOIN subjects subject ON subject.id=c.subject_id
-             WHERE attempt.student_id=? AND attempt.status='Submitted'
+             WHERE attempt.student_id=? AND c.tenant_id=student.tenant_id
+               AND subject.tenant_id=student.tenant_id AND attempt.status='Submitted'
              ORDER BY attempt.submitted_at DESC, attempt.id DESC",
-            [$studentId]
+            [$this->tenantManager->tenantId(), $studentId]
         );
     }
 
@@ -91,7 +96,8 @@ class StudentRepository
                  JOIN assessments a ON a.id=sm.assessment_id
                  LEFT JOIN assessment_submissions submission
                    ON submission.assessment_id=a.id AND submission.class_id=a.class_id
-                 WHERE sm.student_id=? AND sm.is_marked=1
+                 WHERE sm.student_id=? AND sm.tenant_id=? AND a.tenant_id=sm.tenant_id
+                   AND sm.is_marked=1
                    AND (submission.status IN ('Approved','Locked') OR a.is_locked=1)
                    AND NOT EXISTS (
                        SELECT 1 FROM elearning_online_exams online_exam
@@ -100,11 +106,11 @@ class StudentRepository
                  UNION ALL
                  SELECT academic_year, term, updated_at AS period_date
                  FROM term_grades
-                 WHERE student_id=?
+                 WHERE student_id=? AND tenant_id=?
              ) report_periods
              ORDER BY academic_year DESC, term DESC, period_date DESC
              LIMIT 1",
-            [$studentId, $studentId]
+            [$studentId, $this->tenantManager->tenantId(), $studentId, $this->tenantManager->tenantId()]
         );
     }
 
@@ -116,12 +122,12 @@ class StudentRepository
         $sql = "
             SELECT s.*, g.name as grade_name, st.name as stream_name
             FROM students s
-            LEFT JOIN grades g ON s.grade_id = g.id
-            LEFT JOIN streams st ON s.stream_id = st.id
-            WHERE s.admission_number = ? AND s.deleted_at IS NULL
+            LEFT JOIN grades g ON s.grade_id = g.id AND g.tenant_id=s.tenant_id
+            LEFT JOIN streams st ON s.stream_id = st.id AND st.tenant_id=s.tenant_id
+            WHERE s.admission_number = ? AND s.tenant_id = ? AND s.deleted_at IS NULL
         ";
         
-        return $this->db->queryOne($sql, [$admissionNumber]);
+        return $this->db->queryOne($sql, [$admissionNumber, $this->tenantManager->tenantId()]);
     }
 
     /**
@@ -131,7 +137,7 @@ class StudentRepository
     {
         $sql = "
             INSERT INTO students (
-                admission_number, first_name, middle_name, last_name,
+                tenant_id, admission_number, first_name, middle_name, last_name,
                 gender, date_of_birth, place_of_birth, nationality,
                 national_id_number, grade_id, stream_id, admission_date, status,
                 home_address, postal_code, city, county,
@@ -145,13 +151,14 @@ class StudentRepository
                 photo_path, birth_certificate_path, other_documents_path,
                 is_active, created_by, created_at
             ) VALUES (
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?, ?, NOW()
             )
         ";
         
         $this->db->execute($sql, [
+            $this->tenantManager->tenantId(),
             $data['admission_number'],
             $data['first_name'],
             $data['middle_name'] ?? null,
@@ -235,8 +242,9 @@ class StudentRepository
         $updates[] = "updated_at = NOW()";
         $params[] = $data['updated_by'] ?? null;
         $params[] = $studentId;
+        $params[] = $this->tenantManager->tenantId();
         
-        $sql = "UPDATE students SET " . implode(', ', $updates) . " WHERE id = ?";
+        $sql = "UPDATE students SET " . implode(', ', $updates) . " WHERE id = ? AND tenant_id = ?";
         $this->db->execute($sql, $params);
     }
 
@@ -250,14 +258,14 @@ class StudentRepository
         $sql = "
             SELECT s.*, g.name as grade_name, st.name as stream_name
             FROM students s
-            LEFT JOIN grades g ON s.grade_id = g.id
-            LEFT JOIN streams st ON s.stream_id = st.id
-            WHERE s.grade_id = ? AND s.deleted_at IS NULL
+            LEFT JOIN grades g ON s.grade_id = g.id AND g.tenant_id=s.tenant_id
+            LEFT JOIN streams st ON s.stream_id = st.id AND st.tenant_id=s.tenant_id
+            WHERE s.grade_id = ? AND s.tenant_id=? AND s.deleted_at IS NULL
             ORDER BY s.first_name ASC, s.last_name ASC
             LIMIT ? OFFSET ?
         ";
         
-        return $this->db->query($sql, [$gradeId, $perPage, $offset]);
+        return $this->db->query($sql, [$gradeId, $this->tenantManager->tenantId(), $perPage, $offset]);
     }
 
     /**
@@ -270,14 +278,14 @@ class StudentRepository
         $sql = "
             SELECT s.*, g.name as grade_name, st.name as stream_name
             FROM students s
-            LEFT JOIN grades g ON s.grade_id = g.id
-            LEFT JOIN streams st ON s.stream_id = st.id
-            WHERE s.stream_id = ? AND s.deleted_at IS NULL
+            LEFT JOIN grades g ON s.grade_id = g.id AND g.tenant_id=s.tenant_id
+            LEFT JOIN streams st ON s.stream_id = st.id AND st.tenant_id=s.tenant_id
+            WHERE s.stream_id = ? AND s.tenant_id=? AND s.deleted_at IS NULL
             ORDER BY s.first_name ASC, s.last_name ASC
             LIMIT ? OFFSET ?
         ";
         
-        return $this->db->query($sql, [$streamId, $perPage, $offset]);
+        return $this->db->query($sql, [$streamId, $this->tenantManager->tenantId(), $perPage, $offset]);
     }
 
     /**
@@ -293,7 +301,7 @@ class StudentRepository
             FROM students s
             LEFT JOIN grades g ON s.grade_id = g.id
             LEFT JOIN streams st ON s.stream_id = st.id
-            WHERE s.deleted_at IS NULL AND (
+            WHERE s.tenant_id=? AND s.deleted_at IS NULL AND (
                 s.first_name LIKE ? OR 
                 s.middle_name LIKE ? OR 
                 s.last_name LIKE ? OR 
@@ -303,7 +311,7 @@ class StudentRepository
             LIMIT ? OFFSET ?
         ";
         
-        return $this->db->query($sql, [$searchTerm, $searchTerm, $searchTerm, $searchTerm, $perPage, $offset]);
+        return $this->db->query($sql, [$this->tenantManager->tenantId(), $searchTerm, $searchTerm, $searchTerm, $searchTerm, $perPage, $offset]);
     }
 
     /**
@@ -316,7 +324,7 @@ class StudentRepository
         $sql = "
             SELECT COUNT(*) as total
             FROM students s
-            WHERE s.deleted_at IS NULL AND (
+            WHERE s.tenant_id=? AND s.deleted_at IS NULL AND (
                 s.first_name LIKE ? OR 
                 s.middle_name LIKE ? OR 
                 s.last_name LIKE ? OR 
@@ -324,7 +332,7 @@ class StudentRepository
             )
         ";
         
-        $result = $this->db->queryOne($sql, [$searchTerm, $searchTerm, $searchTerm, $searchTerm]);
+        $result = $this->db->queryOne($sql, [$this->tenantManager->tenantId(), $searchTerm, $searchTerm, $searchTerm, $searchTerm]);
         return (int)($result['total'] ?? 0);
     }
 
@@ -334,11 +342,12 @@ class StudentRepository
         $offset = ($page - 1) * $perPage;
         return $this->db->query(
             'SELECT s.*,g.name AS grade_name,st.name AS stream_name FROM students s
-             LEFT JOIN grades g ON g.id=s.grade_id LEFT JOIN streams st ON st.id=s.stream_id
-             WHERE s.deleted_at IS NULL AND s.stream_id=? AND
+             LEFT JOIN grades g ON g.id=s.grade_id AND g.tenant_id=s.tenant_id
+             LEFT JOIN streams st ON st.id=s.stream_id AND st.tenant_id=s.tenant_id
+             WHERE s.tenant_id=? AND s.deleted_at IS NULL AND s.stream_id=? AND
              (s.first_name LIKE ? OR s.middle_name LIKE ? OR s.last_name LIKE ? OR s.admission_number LIKE ?)
              ORDER BY s.first_name,s.last_name LIMIT ? OFFSET ?',
-            [$streamId,$term,$term,$term,$term,$perPage,$offset]
+            [$this->tenantManager->tenantId(),$streamId,$term,$term,$term,$term,$perPage,$offset]
         );
     }
 
@@ -346,9 +355,9 @@ class StudentRepository
     {
         $term = '%' . $query . '%';
         return (int)($this->db->queryOne(
-            'SELECT COUNT(*) AS total FROM students WHERE deleted_at IS NULL AND stream_id=? AND
+            'SELECT COUNT(*) AS total FROM students WHERE tenant_id=? AND deleted_at IS NULL AND stream_id=? AND
              (first_name LIKE ? OR middle_name LIKE ? OR last_name LIKE ? OR admission_number LIKE ?)',
-            [$streamId,$term,$term,$term,$term]
+            [$this->tenantManager->tenantId(),$streamId,$term,$term,$term,$term]
         )['total'] ?? 0);
     }
 
@@ -359,7 +368,9 @@ class StudentRepository
         $offset = (max(1, $page) - 1) * $perPage;
         return $this->db->query(
             'SELECT s.*, g.name AS grade_name, st.name AS stream_name
-             FROM students s LEFT JOIN grades g ON g.id=s.grade_id LEFT JOIN streams st ON st.id=s.stream_id
+             FROM students s
+             LEFT JOIN grades g ON g.id=s.grade_id AND g.tenant_id=s.tenant_id
+             LEFT JOIN streams st ON st.id=s.stream_id AND st.tenant_id=s.tenant_id
              WHERE ' . $where . ' ORDER BY s.first_name,s.last_name LIMIT ? OFFSET ?',
             [...$params, $perPage, $offset]
         );
@@ -373,8 +384,8 @@ class StudentRepository
 
     private function studentDirectoryWhere(array $filters): array
     {
-        $where = ['s.deleted_at IS NULL'];
-        $params = [];
+        $where = ['s.tenant_id=?', 's.deleted_at IS NULL'];
+        $params = [$this->tenantManager->tenantId()];
         $search = trim((string)($filters['search'] ?? ''));
         if ($search !== '') {
             $where[] = '(s.first_name LIKE ? OR s.middle_name LIKE ? OR s.last_name LIKE ? OR s.admission_number LIKE ?)';
@@ -405,12 +416,12 @@ class StudentRepository
             FROM students s
             LEFT JOIN grades g ON s.grade_id = g.id
             LEFT JOIN streams st ON s.stream_id = st.id
-            WHERE s.deleted_at IS NULL
+            WHERE s.tenant_id=? AND s.deleted_at IS NULL
             ORDER BY s.created_at DESC
             LIMIT ? OFFSET ?
         ";
         
-        return $this->db->query($sql, [$perPage, $offset]);
+        return $this->db->query($sql, [$this->tenantManager->tenantId(), $perPage, $offset]);
     }
 
     /** List active students in the class's grade and stream who are not enrolled yet. */
@@ -420,15 +431,16 @@ class StudentRepository
             'SELECT s.*, g.name AS grade_name, st.name AS stream_name
              FROM classes c
              INNER JOIN students s ON s.grade_id=c.grade_id AND s.stream_id=c.stream_id
-             LEFT JOIN grades g ON g.id=s.grade_id
-             LEFT JOIN streams st ON st.id=s.stream_id
-             WHERE c.id=? AND s.status=? AND s.deleted_at IS NULL
+                                    AND s.tenant_id=c.tenant_id
+             LEFT JOIN grades g ON g.id=s.grade_id AND g.tenant_id=s.tenant_id
+             LEFT JOIN streams st ON st.id=s.stream_id AND st.tenant_id=s.tenant_id
+             WHERE c.id=? AND c.tenant_id=? AND s.status=? AND s.deleted_at IS NULL
                AND NOT EXISTS (
                    SELECT 1 FROM class_enrollments ce
                    WHERE ce.class_id=c.id AND ce.student_id=s.id AND ce.status=?
                )
              ORDER BY s.first_name, s.last_name',
-            [$classId, 'Active', 'Enrolled']
+            [$classId, $this->tenantManager->tenantId(), 'Active', 'Enrolled']
         );
     }
 
@@ -437,19 +449,20 @@ class StudentRepository
         return $this->db->queryOne(
             'SELECT g.id AS grade_id, g.name AS grade_name, g.level AS grade_level,
                     st.id AS stream_id, st.name AS stream_name
-             FROM grades g JOIN streams st ON st.grade_id=g.id
-             WHERE g.id=? AND st.id=? AND g.is_active=1 AND st.is_active=1',
-            [$gradeId, $streamId]
+             FROM grades g JOIN streams st ON st.grade_id=g.id AND st.tenant_id=g.tenant_id
+             WHERE g.id=? AND st.id=? AND g.tenant_id=? AND g.is_active=1 AND st.is_active=1',
+            [$gradeId, $streamId, $this->tenantManager->tenantId()]
         );
     }
 
     public function getActiveStudentsInStream(int $gradeId, int $streamId): array
     {
         return $this->db->query(
-            'SELECT id, admission_number, first_name, middle_name, last_name, gender, status
-             FROM students WHERE grade_id=? AND stream_id=? AND status=? AND is_active=1 AND deleted_at IS NULL
+            '            SELECT id, admission_number, first_name, middle_name, last_name, gender, status
+             FROM students WHERE grade_id=? AND stream_id=? AND tenant_id=?
+               AND status=? AND is_active=1 AND deleted_at IS NULL
              ORDER BY first_name, last_name',
-            [$gradeId, $streamId, 'Active']
+            [$gradeId, $streamId, $this->tenantManager->tenantId(), 'Active']
         );
     }
 
@@ -490,8 +503,9 @@ class StudentRepository
         $this->db->beginTransaction();
         try {
             $eligible = $this->db->query(
-                "SELECT id FROM students WHERE id IN ($marks) AND grade_id=? AND stream_id=? AND status='Active' AND is_active=1 AND deleted_at IS NULL FOR UPDATE",
-                array_merge($studentIds, [$sourceGradeId, $sourceStreamId])
+                "SELECT id FROM students WHERE id IN ($marks) AND grade_id=? AND stream_id=?
+                   AND tenant_id=? AND status='Active' AND is_active=1 AND deleted_at IS NULL FOR UPDATE",
+                array_merge($studentIds, [$sourceGradeId, $sourceStreamId, $this->tenantManager->tenantId()])
             );
             if (count($eligible) !== count($studentIds)) {
                 throw new \RuntimeException('Some selected students are no longer active in this source class. Refresh the list and try again.');
@@ -500,8 +514,8 @@ class StudentRepository
             $targetClasses = [];
             if ($target) {
                 $targetClasses = $this->db->query(
-                    'SELECT id FROM classes WHERE grade_id=? AND stream_id=? AND academic_year=?',
-                    [$targetGradeId, $targetStreamId, $targetYear]
+                    'SELECT id FROM classes WHERE grade_id=? AND stream_id=? AND academic_year=? AND tenant_id=?',
+                    [$targetGradeId, $targetStreamId, $targetYear, $this->tenantManager->tenantId()]
                 );
             }
 
@@ -509,19 +523,21 @@ class StudentRepository
                 $this->db->execute(
                     "UPDATE class_enrollments ce JOIN classes c ON c.id=ce.class_id
                      SET ce.status='Transferred', ce.updated_at=NOW()
-                     WHERE ce.student_id=? AND ce.status='Enrolled' AND c.academic_year=?",
-                    [$studentId, $sourceYear]
+                     WHERE ce.student_id=? AND ce.status='Enrolled' AND c.academic_year=? AND c.tenant_id=?",
+                    [$studentId, $sourceYear, $this->tenantManager->tenantId()]
                 );
 
                 if ($isGraduation) {
                     $this->db->execute(
-                        "UPDATE students SET status='Graduated', is_active=0, updated_by=?, updated_at=NOW() WHERE id=?",
-                        [$actorUserId, $studentId]
+                        "UPDATE students SET status='Graduated', is_active=0, updated_by=?, updated_at=NOW()
+                         WHERE id=? AND tenant_id=?",
+                        [$actorUserId, $studentId, $this->tenantManager->tenantId()]
                     );
                 } else {
                     $this->db->execute(
-                        "UPDATE students SET grade_id=?, stream_id=?, status='Active', is_active=1, updated_by=?, updated_at=NOW() WHERE id=?",
-                        [$targetGradeId, $targetStreamId, $actorUserId, $studentId]
+                        "UPDATE students SET grade_id=?, stream_id=?, status='Active', is_active=1, updated_by=?, updated_at=NOW()
+                         WHERE id=? AND tenant_id=?",
+                        [$targetGradeId, $targetStreamId, $actorUserId, $studentId, $this->tenantManager->tenantId()]
                     );
                     foreach ($targetClasses as $class) {
                         $this->db->execute(
@@ -544,8 +560,8 @@ class StudentRepository
                 ];
                 $this->db->execute(
                     'INSERT INTO student_records (student_id, record_type, description, academic_year, data)
-                     VALUES (?, ?, ?, ?, ?)',
-                    [$studentId, $isGraduation ? 'graduation' : 'promotion', $isGraduation ? 'Exited school after Grade 9; student record retained.' : 'Promoted to the next grade for the new academic year.', $targetYear, json_encode($record, JSON_UNESCAPED_UNICODE)]
+                     SELECT s.id, ?, ?, ?, ? FROM students s WHERE s.id=? AND s.tenant_id=?',
+                    [$isGraduation ? 'graduation' : 'promotion', $isGraduation ? 'Exited school after Grade 9; student record retained.' : 'Promoted to the next grade for the new academic year.', $targetYear, json_encode($record, JSON_UNESCAPED_UNICODE), $studentId, $this->tenantManager->tenantId()]
                 );
             }
             $this->db->commit();
@@ -561,8 +577,8 @@ class StudentRepository
      */
     public function getActiveCount(): int
     {
-        $sql = "SELECT COUNT(*) as total FROM students WHERE status = 'Active' AND deleted_at IS NULL";
-        $result = $this->db->queryOne($sql);
+        $sql = "SELECT COUNT(*) as total FROM students WHERE status = 'Active' AND deleted_at IS NULL AND tenant_id=?";
+        $result = $this->db->queryOne($sql, [$this->tenantManager->tenantId()]);
         return (int)($result['total'] ?? 0);
     }
 
@@ -571,8 +587,8 @@ class StudentRepository
      */
     public function count(): int
     {
-        $sql = "SELECT COUNT(*) as total FROM students WHERE deleted_at IS NULL";
-        $result = $this->db->queryOne($sql);
+        $sql = "SELECT COUNT(*) as total FROM students WHERE deleted_at IS NULL AND tenant_id=?";
+        $result = $this->db->queryOne($sql, [$this->tenantManager->tenantId()]);
         return (int)($result['total'] ?? 0);
     }
 
@@ -581,8 +597,8 @@ class StudentRepository
      */
     public function countByGrade(int $gradeId): int
     {
-        $sql = "SELECT COUNT(*) as total FROM students WHERE grade_id = ? AND deleted_at IS NULL";
-        $result = $this->db->queryOne($sql, [$gradeId]);
+        $sql = "SELECT COUNT(*) as total FROM students WHERE grade_id = ? AND deleted_at IS NULL AND tenant_id=?";
+        $result = $this->db->queryOne($sql, [$gradeId, $this->tenantManager->tenantId()]);
         return (int)($result['total'] ?? 0);
     }
 
@@ -591,8 +607,8 @@ class StudentRepository
      */
     public function countByStream(int $streamId): int
     {
-        $sql = "SELECT COUNT(*) as total FROM students WHERE stream_id = ? AND deleted_at IS NULL";
-        $result = $this->db->queryOne($sql, [$streamId]);
+        $sql = "SELECT COUNT(*) as total FROM students WHERE stream_id = ? AND deleted_at IS NULL AND tenant_id=?";
+        $result = $this->db->queryOne($sql, [$streamId, $this->tenantManager->tenantId()]);
         return (int)($result['total'] ?? 0);
     }
 
@@ -601,8 +617,8 @@ class StudentRepository
      */
     public function delete(int $studentId): void
     {
-        $sql = "UPDATE students SET deleted_at = NOW() WHERE id = ?";
-        $this->db->execute($sql, [$studentId]);
+        $sql = "UPDATE students SET deleted_at = NOW() WHERE id = ? AND tenant_id = ?";
+        $this->db->execute($sql, [$studentId, $this->tenantManager->tenantId()]);
     }
 
     /**
@@ -613,16 +629,19 @@ class StudentRepository
         $sql = "
             INSERT INTO student_records (
                 student_id, record_type, description, academic_year, term, data, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, NOW())
+            )
+            SELECT s.id, ?, ?, ?, ?, ?, NOW()
+            FROM students s WHERE s.id=? AND s.tenant_id=?
         ";
-        
+
         $this->db->execute($sql, [
-            $studentId,
             $recordType,
             $data['description'] ?? null,
             $data['academic_year'] ?? null,
             $data['term'] ?? null,
             json_encode($data['data'] ?? []),
+            $studentId,
+            $this->tenantManager->tenantId(),
         ]);
         
         return (int)$this->db->lastInsertId();
@@ -635,18 +654,20 @@ class StudentRepository
     {
         if ($recordType) {
             $sql = "
-                SELECT * FROM student_records
-                WHERE student_id = ? AND record_type = ?
-                ORDER BY created_at DESC
+                SELECT sr.* FROM student_records sr
+                JOIN students s ON s.id=sr.student_id
+                WHERE sr.student_id = ? AND s.tenant_id=? AND sr.record_type = ?
+                ORDER BY sr.created_at DESC
             ";
-            return $this->db->query($sql, [$studentId, $recordType]);
+            return $this->db->query($sql, [$studentId, $this->tenantManager->tenantId(), $recordType]);
         }
         
         $sql = "
-            SELECT * FROM student_records
-            WHERE student_id = ?
-            ORDER BY created_at DESC
+            SELECT sr.* FROM student_records sr
+            JOIN students s ON s.id=sr.student_id
+            WHERE sr.student_id = ? AND s.tenant_id=?
+            ORDER BY sr.created_at DESC
         ";
-        return $this->db->query($sql, [$studentId]);
+        return $this->db->query($sql, [$studentId, $this->tenantManager->tenantId()]);
     }
 }

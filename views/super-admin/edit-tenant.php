@@ -135,11 +135,11 @@ $showCurrentPlanOption = !in_array($selectedPlan, $activePlanCodes, true);
                             <span class="edit-readonly-value"><?= $h($tenant['slug'] ?? '') ?></span>
                         </div>
                         <div>
-                            <span class="edit-readonly-label">Database</span>
-                            <span class="edit-readonly-value"><?= $h($tenant['db_name'] ?? '') ?></span>
+                            <span class="edit-readonly-label">Shared database</span>
+                            <span class="edit-readonly-value"><?= $h($databaseName ?? 'e2060_school') ?></span>
                         </div>
                     </div>
-                    <p class="edit-note">Login email, URL slug, and database settings are not changed here to avoid disrupting school access.</p>
+                    <p class="edit-note">Login email and URL slug are not changed here to avoid disrupting school access. All schools use the shared database.</p>
                 </div>
 
                 <div class="edit-actions">

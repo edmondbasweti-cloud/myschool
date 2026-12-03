@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace E2060\Services;
 
+use E2060\Core\DatabaseConnectionOptions;
 use PDO;
 use RuntimeException;
 
@@ -395,25 +396,25 @@ final class PlatformSecurityService
             return $this->registryPdo;
         }
 
-        $host = $_ENV['REGISTRY_DB_HOST'] ?? $_ENV['DB_HOST'] ?? 'localhost';
-        $port = (int)($_ENV['REGISTRY_DB_PORT'] ?? $_ENV['DB_PORT'] ?? 3306);
-        $database = $_ENV['REGISTRY_DB_NAME'] ?? 'ebas_registry';
-        $username = $_ENV['REGISTRY_DB_USERNAME'] ?? $_ENV['DB_USERNAME'] ?? 'root';
-        $password = $_ENV['REGISTRY_DB_PASSWORD'] ?? $_ENV['DB_PASSWORD'] ?? '';
+        $host = $_ENV['DB_HOST'] ?? 'localhost';
+        $port = (int)($_ENV['DB_PORT'] ?? 3306);
+        $database = $_ENV['DB_DATABASE'] ?? 'e2060_school';
+        $username = $_ENV['DB_USERNAME'] ?? 'root';
+        $password = $_ENV['DB_PASSWORD'] ?? '';
 
         if (!preg_match('/^[A-Za-z0-9_]{1,64}$/D', $database)) {
-            throw new RuntimeException('Invalid registry database name.');
+            throw new RuntimeException('Invalid shared database name.');
         }
 
         $this->registryPdo = new PDO(
             "mysql:host={$host};port={$port};dbname={$database};charset=utf8mb4",
             $username,
             $password,
-            [
+            DatabaseConnectionOptions::forHost($host, [
                 PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
                 PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
                 PDO::ATTR_EMULATE_PREPARES => false,
-            ]
+            ])
         );
 
         return $this->registryPdo;

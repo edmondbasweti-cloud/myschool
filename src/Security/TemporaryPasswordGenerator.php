@@ -16,4 +16,15 @@ final class TemporaryPasswordGenerator
 
         return $password;
     }
+
+    public static function generateRegistrationAdmin(): string
+    {
+        $characters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        $password = '2027EBAS!';
+        for ($index = 0, $length = 8; $index < $length; $index++) {
+            $password .= $characters[random_int(0, strlen($characters) - 1)];
+        }
+
+        return $password;
+    }
 }

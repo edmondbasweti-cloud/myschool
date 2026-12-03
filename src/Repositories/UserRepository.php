@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace E2060\Repositories;
 
 use E2060\Core\Database;
+use E2060\Core\TenantManager;
 
 /**
  * User Repository
@@ -15,7 +16,7 @@ class UserRepository
 {
     private Database $db;
 
-    public function __construct(Database $db)
+    public function __construct(Database $db, private TenantManager $tenantManager)
     {
         $this->db = $db;
     }
@@ -30,10 +31,11 @@ class UserRepository
                    EXISTS(SELECT 1 FROM streams st WHERE st.form_teacher_id=u.id AND st.is_active=1) AS is_class_teacher
             FROM users u
             LEFT JOIN roles r ON u.role_id = r.id
-            WHERE u.id = ? AND u.is_active = 1 AND u.deleted_at IS NULL
+            WHERE u.id = ? AND u.tenant_id = ? AND r.tenant_id = u.tenant_id
+              AND u.is_active = 1 AND u.deleted_at IS NULL
         ";
         
-        return $this->db->queryOne($sql, [$id]);
+        return $this->db->queryOne($sql, [$id, $this->tenantManager->tenantId()]);
     }
 
     /**
@@ -45,10 +47,11 @@ class UserRepository
             SELECT u.*, r.name as role_name
             FROM users u
             LEFT JOIN roles r ON u.role_id = r.id
-            WHERE u.email = ? AND u.deleted_at IS NULL
+            WHERE u.email = ? AND u.tenant_id = ? AND r.tenant_id = u.tenant_id
+              AND u.deleted_at IS NULL
         ";
         
-        return $this->db->queryOne($sql, [$email]);
+        return $this->db->queryOne($sql, [$email, $this->tenantManager->tenantId()]);
     }
 
     /**
@@ -61,11 +64,12 @@ class UserRepository
              FROM users u
              JOIN roles r ON r.id=u.role_id
              JOIN students s ON s.portal_user_id=u.id
-             WHERE s.admission_number=? AND s.status='Active' AND s.is_active=1
+             WHERE s.admission_number=? AND s.tenant_id=? AND u.tenant_id=s.tenant_id
+               AND r.tenant_id=u.tenant_id AND s.status='Active' AND s.is_active=1
                AND s.deleted_at IS NULL AND u.is_active=1 AND u.deleted_at IS NULL
                AND LOWER(r.name)='student'
              LIMIT 1",
-            [$admissionNumber]
+            [$admissionNumber, $this->tenantManager->tenantId()]
         );
     }
 
@@ -76,12 +80,13 @@ class UserRepository
     {
         $sql = "
             INSERT INTO users (
-                email, password_hash, first_name, last_name,
+                tenant_id, email, password_hash, first_name, last_name,
                 role_id, is_active, include_in_payroll, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())
         ";
         
         $this->db->execute($sql, [
+            $this->tenantManager->tenantId(),
             $data['email'],
             $data['password_hash'],
             $data['first_name'],
@@ -99,8 +104,8 @@ class UserRepository
      */
     public function updatePassword(int $userId, string $passwordHash): void
     {
-        $sql = "UPDATE users SET password_hash = ?, updated_at = NOW() WHERE id = ?";
-        $this->db->execute($sql, [$passwordHash, $userId]);
+        $sql = "UPDATE users SET password_hash = ?, updated_at = NOW() WHERE id = ? AND tenant_id = ?";
+        $this->db->execute($sql, [$passwordHash, $userId, $this->tenantManager->tenantId()]);
     }
 
     /**
@@ -111,9 +116,9 @@ class UserRepository
         $sql = "
             UPDATE users 
             SET last_login_at = NOW(), last_login_ip = ?, updated_at = NOW()
-            WHERE id = ?
+            WHERE id = ? AND tenant_id = ?
         ";
-        $this->db->execute($sql, [$ipAddress, $userId]);
+        $this->db->execute($sql, [$ipAddress, $userId, $this->tenantManager->tenantId()]);
     }
 
     /**
@@ -127,12 +132,12 @@ class UserRepository
             SELECT u.*, r.name as role_name
             FROM users u
             LEFT JOIN roles r ON u.role_id = r.id
-            WHERE u.deleted_at IS NULL
+            WHERE u.tenant_id = ? AND r.tenant_id = u.tenant_id AND u.deleted_at IS NULL
             ORDER BY u.created_at DESC
             LIMIT ? OFFSET ?
         ";
         
-        return $this->db->query($sql, [$perPage, $offset]);
+        return $this->db->query($sql, [$this->tenantManager->tenantId(), $perPage, $offset]);
     }
 
     /**
@@ -140,8 +145,8 @@ class UserRepository
      */
     public function count(): int
     {
-        $sql = "SELECT COUNT(*) as total FROM users WHERE deleted_at IS NULL";
-        $result = $this->db->queryOne($sql);
+        $sql = "SELECT COUNT(*) as total FROM users WHERE deleted_at IS NULL AND tenant_id = ?";
+        $result = $this->db->queryOne($sql, [$this->tenantManager->tenantId()]);
         return (int)($result['total'] ?? 0);
     }
 
@@ -150,7 +155,7 @@ class UserRepository
      */
     public function delete(int $userId): void
     {
-        $sql = "UPDATE users SET deleted_at = NOW() WHERE id = ?";
-        $this->db->execute($sql, [$userId]);
+        $sql = "UPDATE users SET deleted_at = NOW() WHERE id = ? AND tenant_id = ?";
+        $this->db->execute($sql, [$userId, $this->tenantManager->tenantId()]);
     }
 }

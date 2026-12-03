@@ -7,6 +7,7 @@ namespace E2060\Services;
 use E2060\Security\TemporaryPasswordGenerator;
 use E2060\Repositories\StudentRepository;
 use E2060\Core\Database;
+use E2060\Core\TenantManager;
 use Exception;
 use Throwable;
 
@@ -20,12 +21,19 @@ class StudentService
     private StudentRepository $studentRepository;
     private Database $db;
     private FinanceService $finance;
+    private TenantManager $tenantManager;
 
-    public function __construct(StudentRepository $studentRepository, Database $db, FinanceService $finance)
+    public function __construct(
+        StudentRepository $studentRepository,
+        Database $db,
+        FinanceService $finance,
+        TenantManager $tenantManager
+    )
     {
         $this->studentRepository = $studentRepository;
         $this->db = $db;
         $this->finance = $finance;
+        $this->tenantManager = $tenantManager;
     }
 
     /**
@@ -170,7 +178,11 @@ class StudentService
         try {
             $studentId = $this->studentRepository->create($data);
 
-            $studentRole = $this->db->queryOne("SELECT id FROM roles WHERE LOWER(TRIM(name))='student' LIMIT 1");
+            $tenantId = $this->tenantManager->tenantId();
+            $studentRole = $this->db->queryOne(
+                "SELECT id FROM roles WHERE LOWER(TRIM(name))='student' AND tenant_id=? LIMIT 1",
+                [$tenantId]
+            );
             if (!$studentRole) {
                 throw new Exception('The Student role is missing; the student portal account could not be created.');
             }
@@ -178,9 +190,10 @@ class StudentService
             $studentIsActive = ($data['status'] ?? 'Active') === 'Active' && (bool)($data['is_active'] ?? true);
             $temporaryPassword = TemporaryPasswordGenerator::generate();
             $this->db->execute(
-                'INSERT INTO users (email,password_hash,first_name,last_name,role_id,is_active,must_change_password,created_at)
-                 VALUES (?,?,?,?,?,?,1,NOW())',
+                'INSERT INTO users (tenant_id,email,password_hash,first_name,last_name,role_id,is_active,must_change_password,created_at)
+                 VALUES (?,?,?,?,?,?,?,1,NOW())',
                 [
+                    $tenantId,
                     $studentEmail,
                     password_hash($temporaryPassword, PASSWORD_ARGON2ID),
                     $data['first_name'],
@@ -191,8 +204,8 @@ class StudentService
             );
             $portalUserId = (int)$this->db->lastInsertId();
             $linked = $this->db->execute(
-                'UPDATE students SET portal_user_id=? WHERE id=? AND portal_user_id IS NULL',
-                [$portalUserId, $studentId]
+                'UPDATE students SET portal_user_id=? WHERE id=? AND tenant_id=? AND portal_user_id IS NULL',
+                [$portalUserId, $studentId, $tenantId]
             );
             if ($linked !== 1) {
                 throw new Exception('The student portal account could not be linked to the new student record.');
@@ -280,13 +293,17 @@ class StudentService
      */
     public function getGradesAndStreams(): array
     {
-        $grades = $this->db->query("SELECT id, name, level FROM grades WHERE is_active = TRUE ORDER BY level ASC");
+        $tenantId = $this->tenantManager->tenantId();
+        $grades = $this->db->query(
+            "SELECT id, name, level FROM grades WHERE tenant_id=? AND is_active = TRUE ORDER BY level ASC",
+            [$tenantId]
+        );
         
         $streams = [];
         foreach ($grades as $grade) {
             $gradeStreams = $this->db->query(
-                "SELECT id, name, class_code FROM streams WHERE grade_id = ? AND is_active = TRUE ORDER BY name ASC",
-                [$grade['id']]
+                "SELECT id, name, class_code FROM streams WHERE grade_id = ? AND tenant_id=? AND is_active = TRUE ORDER BY name ASC",
+                [$grade['id'], $tenantId]
             );
             $streams[$grade['id']] = $gradeStreams;
         }
@@ -304,8 +321,8 @@ class StudentService
     {
         $year = date('Y');
         $result = $this->db->queryOne(
-            "SELECT COUNT(*) as count FROM students WHERE YEAR(created_at) = ?",
-            [$year]
+            "SELECT COUNT(*) as count FROM students WHERE YEAR(created_at) = ? AND tenant_id=?",
+            [$year, $this->tenantManager->tenantId()]
         );
         $count = ($result['count'] ?? 0) + 1;
         return "{$year}/" . str_pad((string)$count, 5, '0', STR_PAD_LEFT);

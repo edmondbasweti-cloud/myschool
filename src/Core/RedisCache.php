@@ -32,7 +32,7 @@ class RedisCache implements CacheStore
     private function connect(): void
     {
         if (!extension_loaded('redis')) {
-            error_log('Redis extension not loaded. Using file cache fallback.');
+            // Redis extension not installed — silently use file cache fallback.
             return;
         }
 

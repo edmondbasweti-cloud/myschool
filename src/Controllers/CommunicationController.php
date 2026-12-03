@@ -6,6 +6,7 @@ use E2060\Services\AuthService;
 use E2060\Services\SmsService;
 use E2060\Services\PermissionService;
 use E2060\Core\Database;
+use E2060\Core\TenantManager;
 use E2060\Repositories\MessageRepository;
 
 class CommunicationController extends Controller
@@ -15,7 +16,8 @@ class CommunicationController extends Controller
         private SmsService  $sms,
         private Database    $db,
         private MessageRepository $messages,
-        private PermissionService $permissions
+        private PermissionService $permissions,
+        private TenantManager $tenantManager
     ) {}
 
     public function messages(): string
@@ -28,10 +30,11 @@ class CommunicationController extends Controller
             return 'Messaging is available to parents and school staff.';
         }
         $streams = $this->db->query(
-            'SELECT s.id, s.name, g.name AS grade_name, g.level FROM streams s JOIN grades g ON g.id=s.grade_id
-             WHERE s.is_active=1 AND g.is_active=1 ORDER BY g.level,s.name'
+            'SELECT s.id, s.name, g.name AS grade_name, g.level FROM streams s JOIN grades g ON g.id=s.grade_id AND g.tenant_id=s.tenant_id
+             WHERE s.tenant_id=? AND s.is_active=1 AND g.is_active=1 ORDER BY g.level,s.name',
+            [$this->tenantManager->tenantId()]
         );
-        $grades = $this->db->query('SELECT id, name, level FROM grades WHERE is_active=1 ORDER BY level, name');
+        $grades = $this->db->query('SELECT id, name, level FROM grades WHERE tenant_id=? AND is_active=1 ORDER BY level, name', [$this->tenantManager->tenantId()]);
         $defaultPurpose = (string)$this->input('purpose', 'general');
         if (!in_array($defaultPurpose, ['general', 'results', 'fee_reminder'], true)) $defaultPurpose = 'general';
         $defaultScope = (string)$this->input('scope', 'all');
@@ -42,20 +45,25 @@ class CommunicationController extends Controller
             || str_contains($role, 'principal') || $role === 'dean of studies';
         $schoolResultAssessments = $canSendSchoolResults ? $this->db->query(
             "SELECT MIN(a.id) AS id, a.title, a.academic_year, a.term, a.assessment_date, at.name AS assessment_type_name
-             FROM assessments a JOIN assessment_types at ON at.id=a.assessment_type_id
-             WHERE NOT EXISTS (SELECT 1 FROM elearning_online_exams legacy_exam WHERE legacy_exam.assessment_id=a.id)
+             FROM assessments a JOIN assessment_types at ON at.id=a.assessment_type_id AND at.tenant_id=a.tenant_id
+             WHERE a.tenant_id=?
+               AND NOT EXISTS (SELECT 1 FROM elearning_online_exams legacy_exam WHERE legacy_exam.assessment_id=a.id)
              GROUP BY a.title, a.academic_year, a.term, a.assessment_type_id, a.assessment_date, at.name
-             ORDER BY a.academic_year DESC, a.term DESC, a.assessment_date DESC, a.title"
+             ORDER BY a.academic_year DESC, a.term DESC, a.assessment_date DESC, a.title",
+            [$this->tenantManager->tenantId()]
         ) : [];
         $history = $this->db->query(
             "SELECT sl.*, CONCAT(u.first_name,' ',u.last_name) AS sender_name
-             FROM sms_logs sl LEFT JOIN users u ON u.id=sl.sent_by ORDER BY sl.created_at DESC LIMIT 30"
+             FROM sms_logs sl LEFT JOIN users u ON u.id=sl.sent_by AND u.tenant_id=sl.tenant_id
+             WHERE sl.tenant_id=? ORDER BY sl.created_at DESC LIMIT 30",
+            [$this->tenantManager->tenantId()]
         );
         $stats = $this->db->queryOne(
             "SELECT SUM(DATE(created_at)=CURDATE()) today,
                     SUM(MONTH(created_at)=MONTH(CURDATE()) AND YEAR(created_at)=YEAR(CURDATE())) this_month,
                     ROUND(SUM(status='sent')/NULLIF(COUNT(*),0)*100,1) delivery_rate,
-                    SUM(status='failed') failed FROM sms_logs"
+                    SUM(status='failed') failed FROM sms_logs WHERE tenant_id=?",
+            [$this->tenantManager->tenantId()]
         ) ?? [];
         return $this->view('communication/messages-center', compact('user','streams','grades','history','stats','defaultPurpose','defaultScope','defaultStreamId','defaultGradeId','canSendSchoolResults','schoolResultAssessments'));
     }
@@ -232,8 +240,8 @@ class CommunicationController extends Controller
         }
 
         $assessment = $this->db->queryOne(
-            'SELECT title, academic_year, term, assessment_type_id, assessment_date, grading_scale_id FROM assessments WHERE id=?',
-            [$assessmentId]
+            'SELECT title, academic_year, term, assessment_type_id, assessment_date, grading_scale_id FROM assessments WHERE id=? AND tenant_id=?',
+            [$assessmentId, $this->tenantManager->tenantId()]
         );
         if (!$assessment) {
             $_SESSION['sms_error'] = 'The selected assessment could not be found.';
@@ -245,7 +253,9 @@ class CommunicationController extends Controller
             default => '',
         };
         $scopeStudentFilter = $scope === 'student' ? ' AND s.id=?' : '';
-        $queryParams = in_array($scope, ['stream', 'grade'], true) ? [$scopeId, $assessmentId] : [$assessmentId];
+        $queryParams = in_array($scope, ['stream', 'grade'], true)
+            ? [$scopeId, $assessmentId, $this->tenantManager->tenantId()]
+            : [$assessmentId, $this->tenantManager->tenantId()];
         if ($scope === 'student') $queryParams[] = $scopeId;
         $rows = $this->db->query(
             "SELECT s.id AS student_id, s.admission_number, s.first_name, s.middle_name, s.last_name,
@@ -258,16 +268,16 @@ class CommunicationController extends Controller
              FROM assessments origin
              JOIN assessments a ON a.title=origin.title AND a.academic_year=origin.academic_year
                   AND a.term=origin.term AND a.assessment_type_id=origin.assessment_type_id
-                  AND a.assessment_date <=> origin.assessment_date
-             JOIN classes c ON c.id=a.class_id{$scopeJoinFilter}
+                  AND a.assessment_date <=> origin.assessment_date AND a.tenant_id=origin.tenant_id
+             JOIN classes c ON c.id=a.class_id AND c.tenant_id=a.tenant_id{$scopeJoinFilter}
              JOIN students s ON s.grade_id=c.grade_id AND s.stream_id=c.stream_id
-                  AND s.status='Active' AND s.is_active=1 AND s.deleted_at IS NULL
-             JOIN subjects sub ON sub.id=a.subject_id
-             JOIN assessment_types at ON at.id=a.assessment_type_id
-             LEFT JOIN student_marks sm ON sm.assessment_id=a.id AND sm.student_id=s.id AND sm.is_marked=1
-             LEFT JOIN (SELECT student_id,SUM(GREATEST(balance,0)) AS balance FROM invoices WHERE status<>'Cancelled' GROUP BY student_id) fees
-                  ON fees.student_id=s.id
-             WHERE origin.id=?{$scopeStudentFilter}
+                  AND s.tenant_id=a.tenant_id AND s.status='Active' AND s.is_active=1 AND s.deleted_at IS NULL
+             JOIN subjects sub ON sub.id=a.subject_id AND sub.tenant_id=a.tenant_id
+             JOIN assessment_types at ON at.id=a.assessment_type_id AND at.tenant_id=a.tenant_id
+             LEFT JOIN student_marks sm ON sm.assessment_id=a.id AND sm.student_id=s.id AND sm.tenant_id=a.tenant_id AND sm.is_marked=1
+             LEFT JOIN (SELECT tenant_id,student_id,SUM(GREATEST(balance,0)) AS balance FROM invoices WHERE status<>'Cancelled' GROUP BY tenant_id,student_id) fees
+                  ON fees.student_id=s.id AND fees.tenant_id=s.tenant_id
+             WHERE origin.id=? AND origin.tenant_id=?{$scopeStudentFilter}
                AND NOT EXISTS (SELECT 1 FROM elearning_online_exams legacy_exam WHERE legacy_exam.assessment_id=a.id)
              ORDER BY s.id, sub.name",
             $queryParams
@@ -570,8 +580,8 @@ class CommunicationController extends Controller
             $this->redirect('/announcements');
         }
         $this->db->execute(
-            'INSERT INTO school_announcements (title, body, audience, priority, created_by, published_at) VALUES (?, ?, ?, ?, ?, NOW())',
-            [$title, $body, $audience, $priority, (int)$user['id']]
+            'INSERT INTO school_announcements (tenant_id, title, body, audience, priority, created_by, published_at) VALUES (?, ?, ?, ?, ?, ?, NOW())',
+            [$this->tenantManager->tenantId(), $title, $body, $audience, $priority, (int)$user['id']]
         );
         $announcementId = (int)$this->db->lastInsertId();
         $this->db->execute(
@@ -589,11 +599,11 @@ class CommunicationController extends Controller
         $role = strtolower(trim((string)($user['role_name'] ?? '')));
         $audience = str_contains($role, 'teacher') || $role === 'admin' ? 'teacher' : (str_contains($role, 'parent') ? 'parent' : (str_contains($role, 'student') ? 'student' : 'all'));
         $this->db->execute(
-            "INSERT INTO school_announcement_reads (announcement_id, user_id, read_at)
-             SELECT id, ?, NOW() FROM school_announcements
-             WHERE id=? AND is_active=1 AND audience IN ('all', ?) AND published_at<=NOW()
+            "INSERT INTO school_announcement_reads (tenant_id, announcement_id, user_id, read_at)
+             SELECT tenant_id, id, ?, NOW() FROM school_announcements
+             WHERE id=? AND tenant_id=? AND is_active=1 AND audience IN ('all', ?) AND published_at<=NOW()
              ON DUPLICATE KEY UPDATE read_at=VALUES(read_at)",
-            [(int)$user['id'], $id, $audience]
+            [(int)$user['id'], $id, $this->tenantManager->tenantId(), $audience]
         );
         $_SESSION['portal_notification_counts'][(int)$user['id']] = $this->unreadAnnouncementCount($user);
         $this->redirect('/notifications');
@@ -605,10 +615,10 @@ class CommunicationController extends Controller
         $audience = str_contains($role, 'teacher') || $role === 'admin' ? 'teacher' : (str_contains($role, 'parent') ? 'parent' : (str_contains($role, 'student') ? 'student' : 'all'));
         return (int)($this->db->queryOne(
             "SELECT COUNT(*) AS total FROM school_announcements a
-             LEFT JOIN school_announcement_reads r ON r.announcement_id=a.id AND r.user_id=?
+            LEFT JOIN school_announcement_reads r ON r.announcement_id=a.id AND r.tenant_id=a.tenant_id AND r.user_id=?
              WHERE a.is_active=1 AND a.audience IN ('all', ?) AND a.published_at<=NOW()
-               AND (a.expires_at IS NULL OR a.expires_at>NOW()) AND r.announcement_id IS NULL",
-            [(int)$user['id'], $audience]
+              AND a.tenant_id=? AND (a.expires_at IS NULL OR a.expires_at>NOW()) AND r.announcement_id IS NULL",
+            [(int)$user['id'], $audience, $this->tenantManager->tenantId()]
         )['total'] ?? 0);
     }
 
@@ -621,34 +631,41 @@ class CommunicationController extends Controller
                     CONCAT(u.first_name,' ',u.last_name) AS sender_name,
                     (r.announcement_id IS NOT NULL) AS is_read
              FROM school_announcements a
-             LEFT JOIN school_announcement_reads r ON r.announcement_id=a.id AND r.user_id=?
-             LEFT JOIN users u ON u.id=a.created_by
+             LEFT JOIN school_announcement_reads r ON r.announcement_id=a.id AND r.tenant_id=a.tenant_id AND r.user_id=?
+             LEFT JOIN users u ON u.id=a.created_by AND u.tenant_id=a.tenant_id
              WHERE a.is_active=1 AND a.audience IN ('all', ?) AND a.published_at<=NOW()
-               AND (a.expires_at IS NULL OR a.expires_at>NOW())
+               AND a.tenant_id=? AND (a.expires_at IS NULL OR a.expires_at>NOW())
              ORDER BY a.published_at DESC,a.id DESC LIMIT ?",
-            [(int)$user['id'], $audience, $limit]
+            [(int)$user['id'], $audience, $this->tenantManager->tenantId(), $limit]
         );
     }
 
     public function sms(): string
     {
         $user    = $this->auth->getCurrentUser();
-        $classes = $this->db->query("SELECT s.id, CONCAT(g.name,' ',s.name) AS label FROM streams s JOIN grades g ON g.id=s.grade_id ORDER BY g.level,s.name");
+        $classes = $this->db->query(
+            "SELECT s.id, CONCAT(g.name,' ',s.name) AS label FROM streams s JOIN grades g ON g.id=s.grade_id AND g.tenant_id=s.tenant_id
+             WHERE s.tenant_id=? ORDER BY g.level,s.name",
+            [$this->tenantManager->tenantId()]
+        );
         $role = strtolower((string)($user['role_name'] ?? ''));
         $canSendResults = str_contains($role, 'admin') || str_contains($role, 'head')
             || str_contains($role, 'principal') || $role === 'dean of studies';
         $assessments = $canSendResults ? $this->db->query(
             "SELECT MIN(a.id) AS id, a.title, a.academic_year, a.term, a.assessment_date, at.name AS assessment_type
              FROM assessments a
-             JOIN assessment_types at ON at.id=a.assessment_type_id
+             JOIN assessment_types at ON at.id=a.assessment_type_id AND at.tenant_id=a.tenant_id
+             WHERE a.tenant_id=?
              GROUP BY a.title, a.academic_year, a.term, a.assessment_type_id, a.assessment_date, at.name
              ORDER BY a.assessment_date DESC, MIN(a.id) DESC
-             LIMIT 100"
+             LIMIT 100",
+            [$this->tenantManager->tenantId()]
         ) : [];
         $history = $this->db->query(
             "SELECT sl.*, CONCAT(u.first_name,' ',u.last_name) AS sender_name
-             FROM sms_logs sl LEFT JOIN users u ON u.id=sl.sent_by
-             ORDER BY sl.created_at DESC LIMIT 50"
+             FROM sms_logs sl LEFT JOIN users u ON u.id=sl.sent_by AND u.tenant_id=sl.tenant_id
+             WHERE sl.tenant_id=? ORDER BY sl.created_at DESC LIMIT 50",
+            [$this->tenantManager->tenantId()]
         );
         $stats = $this->db->queryOne(
             "SELECT
@@ -656,7 +673,8 @@ class CommunicationController extends Controller
                 SUM(MONTH(created_at)=MONTH(CURDATE()) AND YEAR(created_at)=YEAR(CURDATE())) this_month,
                 ROUND(SUM(status='sent')/NULLIF(COUNT(*),0)*100,1) delivery_rate,
                 SUM(status='failed') failed
-             FROM sms_logs"
+             FROM sms_logs WHERE tenant_id=?",
+            [$this->tenantManager->tenantId()]
         );
         return $this->view('communication/sms', compact('user','classes','history','stats','assessments','canSendResults'));
     }
@@ -670,10 +688,10 @@ class CommunicationController extends Controller
             "SELECT id, CONCAT_WS(' ', first_name, NULLIF(middle_name,''), last_name) AS name,
                     admission_number, father_phone, mother_phone, guardian_phone
              FROM students
-             WHERE deleted_at IS NULL AND status='Active' AND is_active=1
+             WHERE tenant_id=? AND deleted_at IS NULL AND status='Active' AND is_active=1
                AND (first_name LIKE ? OR middle_name LIKE ? OR last_name LIKE ? OR admission_number LIKE ?)
              ORDER BY first_name, last_name LIMIT 12",
-            [$like, $like, $like, $like]
+            [$this->tenantManager->tenantId(), $like, $like, $like, $like]
         );
         $this->json(['students' => array_map(static function (array $student): array {
             $contacts = [];

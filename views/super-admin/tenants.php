@@ -10,6 +10,7 @@ $formatKes = static function ($amount): string {
     $decimals = abs($value - round($value)) < 0.00001 ? 0 : 2;
     return 'KES ' . number_format($value, $decimals);
 };
+$databaseName = (string)($databaseName ?? 'e2060_school');
 $formatPlan = static function ($plan): string {
     $code = strtolower((string)$plan);
     $labels = [
@@ -363,7 +364,7 @@ $collectionBarWidth = $collectionRate !== null ? min(100, max(0, $collectionRate
                 <div>
                     <div class="eyebrow">Platform overview</div>
                     <h1>Dashboard</h1>
-                    <p class="subtitle">A platform-wide view of schools, enrollment, databases, and fee collections.</p>
+                    <p class="subtitle">A platform-wide view of schools, enrollment, shared data availability, and fee collections.</p>
                 </div>
                 <a class="button button-primary" href="/super-admin/tenants">Manage schools</a>
             <?php else: ?>
@@ -457,12 +458,12 @@ $collectionBarWidth = $collectionRate !== null ? min(100, max(0, $collectionRate
 
             <article class="analytics-card">
                 <header class="analytics-card-heading">
-                    <div><h2>Database health</h2><p>Live connection availability at page load</p></div>
-                    <span class="analytics-tag"><?= $totalSchools > 0 ? $connectionRate . '%' : '—' ?> connected</span>
+                    <div><h2>Shared database health</h2><p>Tenant report availability at page load</p></div>
+                    <span class="analytics-tag"><?= $totalSchools > 0 ? $connectionRate . '%' : '—' ?> available</span>
                 </header>
-                <div class="analytics-track analytics-track--blue" role="progressbar" aria-label="Connected tenant databases" aria-valuemin="0" aria-valuemax="<?= max(1, $totalSchools) ?>" aria-valuenow="<?= $connectedDatabases ?>"><span style="width:<?= $connectionRate ?>%"></span></div>
+                <div class="analytics-track analytics-track--blue" role="progressbar" aria-label="Tenants with available reports" aria-valuemin="0" aria-valuemax="<?= max(1, $totalSchools) ?>" aria-valuenow="<?= $connectedDatabases ?>"><span style="width:<?= $connectionRate ?>%"></span></div>
                 <div class="analytics-legend">
-                    <span><strong><?= number_format($connectedDatabases) ?></strong> connected</span>
+                    <span><strong><?= number_format($connectedDatabases) ?></strong> available</span>
                     <span><strong><?= number_format(max(0, $totalSchools - $connectedDatabases)) ?></strong> unavailable</span>
                     <span><strong><?= number_format((int)($summary['student_reports'] ?? 0)) ?></strong> reporting enrollment</span>
                 </div>
@@ -517,7 +518,7 @@ $collectionBarWidth = $collectionRate !== null ? min(100, max(0, $collectionRate
             <div class="filters">
                 <label class="search-wrap">
                     <span class="search-mark" aria-hidden="true">&#9906;</span>
-                    <input class="control search-input" id="tenant-search" type="search" placeholder="Search schools, domains, or databases" aria-label="Search schools">
+                    <input class="control search-input" id="tenant-search" type="search" placeholder="Search schools or domains" aria-label="Search schools">
                 </label>
                 <select class="control filter-select" id="status-filter" aria-label="Filter by status">
                     <option value="">All statuses</option>
@@ -530,9 +531,9 @@ $collectionBarWidth = $collectionRate !== null ? min(100, max(0, $collectionRate
                         <option value="<?= $h($plan) ?>"><?= $h($formatPlan($plan)) ?></option>
                     <?php endforeach; ?>
                 </select>
-                <select class="control filter-select connection-select" id="connection-filter" aria-label="Filter by database connection">
-                    <option value="">All database connections</option>
-                    <option value="connected">Connected</option>
+                <select class="control filter-select connection-select" id="connection-filter" aria-label="Filter by tenant report availability">
+                    <option value="">All data availability</option>
+                    <option value="available">Available</option>
                     <option value="unavailable">Unavailable</option>
                 </select>
                 <span class="result-count" id="result-count" aria-live="polite"><?= count($tenants) ?> <?= count($tenants) === 1 ? 'school' : 'schools' ?></span>
@@ -546,7 +547,7 @@ $collectionBarWidth = $collectionRate !== null ? min(100, max(0, $collectionRate
                         <th scope="col">Domain</th>
                         <th scope="col">Plan</th>
                         <th scope="col">Status</th>
-                        <th scope="col">Database</th>
+                        <th scope="col">Shared database</th>
                         <th scope="col">Students</th>
                         <th scope="col">Fees collected</th>
                         <th scope="col">Created</th>
@@ -565,13 +566,12 @@ $collectionBarWidth = $collectionRate !== null ? min(100, max(0, $collectionRate
                             : (!empty($tenant['subdomain'])
                                 ? (string)$tenant['subdomain'] . ($baseDomain !== '' ? '.' . $baseDomain : '')
                                 : '');
-                        $dbName = (string)($tenant['db_name'] ?? '');
+                        $dbName = $databaseName;
                         $searchText = strtolower(implode(' ', [
                             $tenantName,
                             $tenantSlug,
                             $domainValue,
                             $dbName,
-                            (string)($tenant['db_host'] ?? ''),
                             $tenantPlan,
                             (string)($tenant['school_email'] ?? ''),
                         ]));
@@ -588,7 +588,7 @@ $collectionBarWidth = $collectionRate !== null ? min(100, max(0, $collectionRate
                             data-search="<?= $h($searchText) ?>"
                             data-status="<?= $status ?>"
                             data-plan="<?= $h($tenantPlan) ?>"
-                            data-connection="<?= $connectionAvailable ? 'connected' : 'unavailable' ?>"
+                            data-connection="<?= $connectionAvailable ? 'available' : 'unavailable' ?>"
                             data-school="<?= $h($tenantName) ?>"
                             data-slug="<?= $h($tenantSlug) ?>"
                             data-domain="<?= $h($domainValue) ?>"
@@ -625,9 +625,9 @@ $collectionBarWidth = $collectionRate !== null ? min(100, max(0, $collectionRate
                                     <span class="secondary">Trial ends <?= $h($formatDate($tenant['trial_ends_at'])) ?></span>
                                 <?php endif; ?>
                             </td>
-                            <td data-label="Database">
-                                <span class="database-text"><?= $h($dbName ?: 'Not set') ?></span>
-                                <span class="secondary"><?= $h($tenant['db_host'] ?? 'localhost') ?>:<?= $h($tenant['db_port'] ?? 3306) ?></span>
+                            <td data-label="Shared database">
+                                <span class="database-text"><?= $h($dbName) ?></span>
+                                <span class="secondary">Shared by all schools</span>
                             </td>
                             <td data-label="Students">
                                 <?php if ($studentsAvailable): ?>
@@ -635,7 +635,7 @@ $collectionBarWidth = $collectionRate !== null ? min(100, max(0, $collectionRate
                                     <span class="secondary"><?= number_format((int)$metrics['students_active']) ?> active</span>
                                 <?php else: ?>
                                     <span class="unavailable">Unavailable</span>
-                                    <span class="secondary"><?= $connectionAvailable ? 'Student data unavailable' : 'Database not connected' ?></span>
+                                    <span class="secondary"><?= $connectionAvailable ? 'Student data unavailable' : 'Shared database unavailable' ?></span>
                                 <?php endif; ?>
                             </td>
                             <td data-label="Fees collected">
@@ -644,7 +644,7 @@ $collectionBarWidth = $collectionRate !== null ? min(100, max(0, $collectionRate
                                     <span class="secondary">Approved, all-time</span>
                                 <?php else: ?>
                                     <span class="unavailable">Unavailable</span>
-                                    <span class="secondary"><?= $connectionAvailable ? 'Finance data unavailable' : 'Database not connected' ?></span>
+                                    <span class="secondary"><?= $connectionAvailable ? 'Finance data unavailable' : 'Shared database unavailable' ?></span>
                                 <?php endif; ?>
                             </td>
                             <td data-label="Created"><span class="database-text"><?= $h($createdAt) ?></span></td>
@@ -665,8 +665,7 @@ $collectionBarWidth = $collectionRate !== null ? min(100, max(0, $collectionRate
                                             <div><span class="detail-label">Slug</span><span class="detail-value"><?= $h($tenantSlug ?: 'Not set') ?></span></div>
                                             <div><span class="detail-label">Domain</span><span class="detail-value"><?= $h($domainValue ?: 'Not assigned') ?></span></div>
                                             <div><span class="detail-label">Plan</span><span class="detail-value"><?= $h($tenantPlanLabel) ?></span></div>
-                                            <div><span class="detail-label">Database</span><span class="detail-value"><?= $h($dbName ?: 'Not set') ?></span></div>
-                                            <div><span class="detail-label">Database host</span><span class="detail-value"><?= $h($tenant['db_host'] ?? 'localhost') ?>:<?= $h($tenant['db_port'] ?? 3306) ?></span></div>
+                                            <div><span class="detail-label">Shared database</span><span class="detail-value"><?= $h($dbName) ?></span></div>
                                             <div><span class="detail-label">School email</span><span class="detail-value"><?= $h($schoolEmail !== '' ? $schoolEmail : 'Not set') ?></span></div>
                                             <div><span class="detail-label">Passwords</span><span class="detail-value">Never displayed; use the secure temporary-password reset below.</span></div>
                                             <div><span class="detail-label">Trial ends</span><span class="detail-value"><?= $h($formatDate($tenant['trial_ends_at'] ?? null)) ?></span></div>
@@ -700,7 +699,7 @@ $collectionBarWidth = $collectionRate !== null ? min(100, max(0, $collectionRate
                                             <div><span class="detail-label">Paid invoices</span><span class="detail-value"><?= $financeAvailable ? number_format((int)$metrics['invoices_paid']) . ' of ' . number_format((int)$metrics['invoices_total']) : 'Unavailable' ?></span></div>
                                             <div><span class="detail-label">Approved payment records</span><span class="detail-value"><?= $financeAvailable ? number_format((int)$metrics['payments_approved']) : 'Unavailable' ?></span></div>
                                             <div class="detail-section"><span class="detail-section-title">Database status</span></div>
-                                            <div><span class="detail-label">Connection</span><span class="detail-value"><?= $connectionAvailable ? 'Connected' : 'Unavailable' ?></span></div>
+                                            <div><span class="detail-label">Tenant data query</span><span class="detail-value"><?= $connectionAvailable ? 'Available' : 'Unavailable' ?></span></div>
                                         </div>
                                     </dialog>
                                     <form class="toggle-form" method="POST" action="/super-admin/tenants/toggle" onsubmit="return confirm('<?= $active ? 'Deactivate this school? Access will be disabled, but its data will be preserved.' : 'Activate this school?' ?>');">
@@ -709,7 +708,7 @@ $collectionBarWidth = $collectionRate !== null ? min(100, max(0, $collectionRate
                                         <input type="hidden" name="is_active" value="<?= $active ? '0' : '1' ?>">
                                         <button class="action-link action-button <?= $active ? 'action-danger' : '' ?>" type="submit"><?= $active ? 'Deactivate' : 'Activate' ?></button>
                                     </form>
-                                    <form class="toggle-form" method="POST" action="/super-admin/tenants/delete" onsubmit="return confirm('Permanently remove this school from the platform registry? This disables its portal and deletes its billing and analytics records. Its school database and stored files will be preserved. Continue?');">
+                                    <form class="toggle-form" method="POST" action="/super-admin/tenants/delete" onsubmit="return confirm('Permanently remove this school from the platform registry? Its school records may remain in the shared database but become inaccessible. Billing and analytics records are removed. Back up or export any needed data first. Continue?');">
                                         <input type="hidden" name="csrf_token" value="<?= $h($_SESSION['csrf_token'] ?? '') ?>">
                                         <input type="hidden" name="tenant_id" value="<?= (int)$tenant['id'] ?>">
                                         <button class="action-link action-button action-danger" type="submit">Delete permanently</button>
@@ -725,7 +724,7 @@ $collectionBarWidth = $collectionRate !== null ? min(100, max(0, $collectionRate
                 </table>
             </div>
         </section>
-        <p class="page-footnote">Collections include approved payment records only. Metrics refresh when this page loads; unavailable databases are shown explicitly. Tenant database credentials are never displayed.</p>
+        <p class="page-footnote">Collections include approved payment records only. Metrics refresh when this page loads; unavailable tenant data is shown explicitly. All schools use the shared database.</p>
         <?php endif; ?>
     </main>
 </div>
@@ -797,7 +796,7 @@ $collectionBarWidth = $collectionRate !== null ? min(100, max(0, $collectionRate
         document.getElementById('export-csv').addEventListener('click', function () {
             const visibleRows = tenantRows.filter(function (row) { return !row.hidden; });
             const columns = [
-                'School', 'Slug', 'Domain', 'Plan', 'Status', 'Database', 'Database Connection', 'Created',
+                'School', 'Slug', 'Domain', 'Plan', 'Status', 'Shared Database', 'Tenant Data Availability', 'Created',
                 'Students', 'Active Students', 'Male', 'Female', 'Other', 'Unspecified',
                 'Fees Billed (KES)', 'Fees Collected (KES)', 'Outstanding (KES)',
                 'Paid Invoices', 'Total Invoices', 'Approved Payments'

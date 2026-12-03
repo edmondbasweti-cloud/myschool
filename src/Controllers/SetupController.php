@@ -37,7 +37,7 @@ class SetupController extends Controller
 
         return $this->view('setup/registry-install', [
             'title' => 'Install Platform Tables',
-            'database' => $_ENV['REGISTRY_DB_NAME'] ?? 'ebas_registry',
+            'database' => $_ENV['DB_DATABASE'] ?? 'e2060_school',
             'success' => $this->session->getFlash('success'),
             'error' => $this->session->getFlash('error'),
         ]);
@@ -57,7 +57,7 @@ class SetupController extends Controller
             $statementCount = array_sum($result['files']);
             $this->session->flash(
                 'success',
-                "Registry '{$result['database']}' is ready. Applied {$statementCount} SQL statements. Change the seeded super-admin password before using the platform."
+                "Tenant registry tables in '{$result['database']}' are ready. Applied {$statementCount} SQL statements. Change the seeded super-admin password before using the platform."
             );
         } catch (Throwable $e) {
             error_log('Local registry installation failed: ' . $e->getMessage());

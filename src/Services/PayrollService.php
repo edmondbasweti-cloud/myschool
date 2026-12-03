@@ -4,12 +4,13 @@ declare(strict_types=1);
 namespace E2060\Services;
 
 use E2060\Core\Database;
+use E2060\Core\TenantManager;
 use RuntimeException;
 use Throwable;
 
 class PayrollService
 {
-    public function __construct(private Database $db, private FinanceService $finance) {}
+    public function __construct(private Database $db, private FinanceService $finance, private TenantManager $tenantManager) {}
 
     public function dashboard(string $month): array
     {
@@ -18,19 +19,22 @@ class PayrollService
                     pp.id AS profile_id,pp.basic_salary,pp.monthly_allowances,pp.monthly_deductions,
                     pp.effective_from,pp.notes,pp.updated_at AS profile_updated_at
              FROM users u JOIN roles r ON r.id=u.role_id
-             LEFT JOIN payroll_staff_profiles pp ON pp.staff_user_id=u.id
+             LEFT JOIN payroll_staff_profiles pp ON pp.staff_user_id=u.id AND pp.tenant_id=u.tenant_id
              WHERE u.is_active=1 AND u.deleted_at IS NULL AND u.include_in_payroll=1
+               AND u.tenant_id=?
                AND LOWER(TRIM(r.name)) NOT IN ('student','parent')
-             ORDER BY (pp.id IS NULL),u.first_name,u.last_name"
+             ORDER BY (pp.id IS NULL),u.first_name,u.last_name",
+            [$this->tenantManager->tenantId()]
         );
         $run = $this->db->queryOne(
             "SELECT pr.*,e.id AS finance_expense_id,e.amount AS finance_expense_amount,
                     e.status AS finance_expense_status,e.reference_number,e.payment_method,e.expense_date
-             FROM payroll_runs pr LEFT JOIN expenses e ON e.payroll_run_id=pr.id
-             WHERE pr.period_month=?", [$month]
+             FROM payroll_runs pr LEFT JOIN expenses e ON e.payroll_run_id=pr.id AND e.tenant_id=pr.tenant_id
+             WHERE pr.period_month=? AND pr.tenant_id=?", [$month, $this->tenantManager->tenantId()]
         );
         $items = $run ? $this->db->query(
-            'SELECT * FROM payroll_run_items WHERE payroll_run_id=? ORDER BY staff_name_snapshot', [(int)$run['id']]
+            'SELECT * FROM payroll_run_items WHERE payroll_run_id=? AND tenant_id=? ORDER BY staff_name_snapshot',
+            [(int)$run['id'], $this->tenantManager->tenantId()]
         ) : [];
         return ['staff'=>$staff,'run'=>$run,'items'=>$items];
     }
@@ -40,11 +44,13 @@ class PayrollService
         $run = $this->db->queryOne(
             "SELECT pr.*,e.id AS finance_expense_id,e.amount AS finance_expense_amount,
                     e.status AS finance_expense_status,e.reference_number,e.payment_method,e.expense_date
-             FROM payroll_runs pr LEFT JOIN expenses e ON e.payroll_run_id=pr.id WHERE pr.id=?", [$runId]
+             FROM payroll_runs pr LEFT JOIN expenses e ON e.payroll_run_id=pr.id AND e.tenant_id=pr.tenant_id
+             WHERE pr.id=? AND pr.tenant_id=?", [$runId, $this->tenantManager->tenantId()]
         );
         if (!$run) return null;
         $run['items'] = $this->db->query(
-            'SELECT * FROM payroll_run_items WHERE payroll_run_id=? ORDER BY staff_name_snapshot', [$runId]
+            'SELECT * FROM payroll_run_items WHERE payroll_run_id=? AND tenant_id=? ORDER BY staff_name_snapshot',
+            [$runId, $this->tenantManager->tenantId()]
         );
         return $run;
     }
@@ -64,16 +70,18 @@ class PayrollService
         $staff = $this->db->queryOne(
             "SELECT u.id FROM users u JOIN roles r ON r.id=u.role_id
              WHERE u.id=? AND u.is_active=1 AND u.deleted_at IS NULL AND u.include_in_payroll=1
-               AND LOWER(TRIM(r.name)) NOT IN ('student','parent')", [(int)$staffId]
+               AND u.tenant_id=?
+               AND LOWER(TRIM(r.name)) NOT IN ('student','parent')",
+            [(int)$staffId, $this->tenantManager->tenantId()]
         );
         if (!$staff) throw new RuntimeException('Choose an active staff account included in payroll.');
         $this->db->execute(
             "INSERT INTO payroll_staff_profiles
-                (staff_user_id,basic_salary,monthly_allowances,monthly_deductions,effective_from,notes,updated_by)
-             VALUES (?,?,?,?,?,?,?)
-             ON DUPLICATE KEY UPDATE basic_salary=VALUES(basic_salary),monthly_allowances=VALUES(monthly_allowances),
+                (tenant_id,staff_user_id,basic_salary,monthly_allowances,monthly_deductions,effective_from,notes,updated_by)
+             VALUES (?,?,?,?,?,?,?,?)
+             ON DUPLICATE KEY UPDATE tenant_id=VALUES(tenant_id),basic_salary=VALUES(basic_salary),monthly_allowances=VALUES(monthly_allowances),
                 monthly_deductions=VALUES(monthly_deductions),effective_from=VALUES(effective_from),notes=VALUES(notes),updated_by=VALUES(updated_by)",
-            [(int)$staffId,$this->decimal($basic),$this->decimal($allowances),$this->decimal($deductions),$effectiveFrom,$notes !== '' ? $notes : null,$actorId]
+            [$this->tenantManager->tenantId(),(int)$staffId,$this->decimal($basic),$this->decimal($allowances),$this->decimal($deductions),$effectiveFrom,$notes !== '' ? $notes : null,$actorId]
         );
     }
 
@@ -81,16 +89,19 @@ class PayrollService
     {
         if (!$this->validMonth($month)) throw new RuntimeException('Select a valid payroll month.');
         return $this->transaction(function () use ($month,$actorId): int {
-            $existingRun=$this->db->queryOne('SELECT id,status FROM payroll_runs WHERE period_month=? FOR UPDATE',[$month]);
+            $tenantId = $this->tenantManager->tenantId();
+            $existingRun=$this->db->queryOne('SELECT id,status FROM payroll_runs WHERE period_month=? AND tenant_id=? FOR UPDATE',[$month,$tenantId]);
             if($existingRun&&$existingRun['status']!=='Draft')throw new RuntimeException('This payroll run has already been posted to Finance and cannot be recalculated.');
             $monthEnd = (new \DateTimeImmutable($month . '-01'))->modify('last day of this month')->format('Y-m-d');
             $staff = $this->db->query(
                 "SELECT u.id,u.first_name,u.last_name,r.name AS role_name,
                         pp.basic_salary,pp.monthly_allowances,pp.monthly_deductions,pp.effective_from,pp.notes
-                 FROM users u JOIN roles r ON r.id=u.role_id JOIN payroll_staff_profiles pp ON pp.staff_user_id=u.id
+                 FROM users u JOIN roles r ON r.id=u.role_id
+                 JOIN payroll_staff_profiles pp ON pp.staff_user_id=u.id AND pp.tenant_id=u.tenant_id
                  WHERE u.is_active=1 AND u.deleted_at IS NULL AND u.include_in_payroll=1 AND pp.effective_from<=?
+                   AND u.tenant_id=?
                    AND LOWER(TRIM(r.name)) NOT IN ('student','parent')
-                 ORDER BY u.first_name,u.last_name FOR UPDATE", [$monthEnd]
+                 ORDER BY u.first_name,u.last_name FOR UPDATE", [$monthEnd,$tenantId]
             );
             if (!$staff) throw new RuntimeException('Configure at least one active staff salary profile effective for this month before processing payroll.');
 
@@ -113,25 +124,25 @@ class PayrollService
             }
             if($existingRun){
                 $runId=(int)$existingRun['id'];
-                $this->db->execute('DELETE FROM payroll_run_items WHERE payroll_run_id=?',[$runId]);
+                $this->db->execute('DELETE FROM payroll_run_items WHERE payroll_run_id=? AND tenant_id=?',[$runId,$tenantId]);
                 $this->db->execute(
-                    "UPDATE payroll_runs SET staff_count=?,gross_total=?,deductions_total=?,net_total=? WHERE id=? AND status='Draft'",
-                    [count($prepared),$this->decimal($grossTotal),$this->decimal($deductionTotal),$this->decimal($netTotal),$runId]
+                    "UPDATE payroll_runs SET staff_count=?,gross_total=?,deductions_total=?,net_total=? WHERE id=? AND tenant_id=? AND status='Draft'",
+                    [count($prepared),$this->decimal($grossTotal),$this->decimal($deductionTotal),$this->decimal($netTotal),$runId,$tenantId]
                 );
             }else{
                 $this->db->execute(
-                    "INSERT INTO payroll_runs (period_month,status,staff_count,gross_total,deductions_total,net_total,created_by)
-                     VALUES (?,'Draft',?,?,?,?,?)",
-                    [$month,count($prepared),$this->decimal($grossTotal),$this->decimal($deductionTotal),$this->decimal($netTotal),$actorId]
+                    "INSERT INTO payroll_runs (tenant_id,period_month,status,staff_count,gross_total,deductions_total,net_total,created_by)
+                     VALUES (?,?,'Draft',?,?,?,?,?)",
+                    [$tenantId,$month,count($prepared),$this->decimal($grossTotal),$this->decimal($deductionTotal),$this->decimal($netTotal),$actorId]
                 );
                 $runId = (int)$this->db->lastInsertId();
             }
             foreach ($prepared as [$member,$basic,$allowances,$deductions,$gross,$net]) {
                 $this->db->execute(
                     'INSERT INTO payroll_run_items
-                        (payroll_run_id,staff_user_id,staff_name_snapshot,role_snapshot,basic_salary,allowances,gross_pay,deductions,net_pay,effective_from,notes_snapshot)
-                     VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-                    [$runId,(int)$member['id'],trim($member['first_name'].' '.$member['last_name']),$member['role_name'],
+                        (tenant_id,payroll_run_id,staff_user_id,staff_name_snapshot,role_snapshot,basic_salary,allowances,gross_pay,deductions,net_pay,effective_from,notes_snapshot)
+                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+                    [$tenantId,$runId,(int)$member['id'],trim($member['first_name'].' '.$member['last_name']),$member['role_name'],
                      $this->decimal($basic),$this->decimal($allowances),$this->decimal($gross),$this->decimal($deductions),
                      $this->decimal($net),$member['effective_from'],$member['notes']]
                 );
@@ -150,10 +161,11 @@ class PayrollService
             throw new RuntimeException('Choose an active salary votehead, valid payment method, and expense date.');
         }
         return $this->transaction(function () use ($runId,$voteheadId,$paymentMethod,$expenseDate,$actorId): int {
-            $run = $this->db->queryOne('SELECT * FROM payroll_runs WHERE id=? FOR UPDATE',[$runId]);
+            $tenantId = $this->tenantManager->tenantId();
+            $run = $this->db->queryOne('SELECT * FROM payroll_runs WHERE id=? AND tenant_id=? FOR UPDATE',[$runId,$tenantId]);
             if (!$run) throw new RuntimeException('Payroll run not found.');
             if ($run['status'] !== 'Draft') throw new RuntimeException('Only a draft payroll run can be posted to Finance.');
-            $items = $this->db->query('SELECT COUNT(*) AS item_count FROM payroll_run_items WHERE payroll_run_id=?',[$runId]);
+            $items = $this->db->query('SELECT COUNT(*) AS item_count FROM payroll_run_items WHERE payroll_run_id=? AND tenant_id=?',[$runId,$tenantId]);
             if ((int)($items[0]['item_count'] ?? 0) !== (int)$run['staff_count']) throw new RuntimeException('Payroll run details are incomplete; Finance posting was stopped.');
             $amount = (string)$run['net_total'];
             $expenseId = $this->finance->recordExpense([
@@ -167,7 +179,7 @@ class PayrollService
                 'reference_number'=>'PAY-' . str_replace('-','',$run['period_month']),
                 'payment_method'=>$paymentMethod,
             ],$actorId,$runId);
-            $this->db->execute("UPDATE payroll_runs SET status='Posted',posted_by=?,posted_at=NOW() WHERE id=?",[$actorId,$runId]);
+            $this->db->execute("UPDATE payroll_runs SET status='Posted',posted_by=?,posted_at=NOW() WHERE id=? AND tenant_id=?",[$actorId,$runId,$tenantId]);
             return $expenseId;
         });
     }

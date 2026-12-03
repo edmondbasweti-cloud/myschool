@@ -1,36 +1,26 @@
+Options -Indexes
+
 <IfModule mod_rewrite.c>
     RewriteEngine On
+    RewriteBase /myschool/
 
-    # XAMPP mounts this public directory at /myschool instead of at the URL root.
-    RewriteCond %{REQUEST_URI} ^/myschool/
-    RewriteCond %{REQUEST_FILENAME} !-f
-    RewriteCond %{REQUEST_FILENAME} !-d
-    RewriteRule ^ /myschool/index.php [L]
+    # Block sensitive files
+    RewriteRule ^(config\.php|\.env|composer\.(json|lock)|phpunit\.xml)$ - [F,L]
 
-    # Keep local XAMPP development usable without a local TLS certificate.
-    RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?$ [NC]
-    RewriteCond %{HTTP_HOST} !\.localhost(:[0-9]+)?$ [NC]
-    RewriteCond %{HTTP_HOST} !\.test(:[0-9]+)?$ [NC]
-    RewriteCond %{HTTPS} off
-    RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
-
-    # Block access to sensitive files
-    RewriteRule ^(config\.php|\.env|composer\.json|composer\.lock)$ - [F,L]
-    
-    # Handle Authorization Header
+    # Pass Authorization header to PHP
     RewriteCond %{HTTP:Authorization} .
     RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 
-    # Teacher photo paths must pass through the authenticated application route, including legacy public files.
+    # Teacher photos must go through the app (authenticated)
     RewriteRule ^storage/uploads/teachers(?:/|$) index.php [L]
-    
-    # Redirect root-document requests to index.php except for existing files.
+
+    # Route all non-existent paths to index.php
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteCond %{REQUEST_FILENAME} !-d
     RewriteRule ^ index.php [L]
 </IfModule>
 
-# Security Headers
+# Security headers
 <IfModule mod_headers.c>
     Header always set X-Content-Type-Options "nosniff"
     Header always set X-Frame-Options "SAMEORIGIN"
@@ -39,30 +29,24 @@
     Header always set Permissions-Policy "geolocation=(), microphone=(), camera=()"
 </IfModule>
 
-# Disable directory browsing
-Options -Indexes
-
-# Disable server signature
-ServerSignature Off
-
-# Block direct access to sensitive files
+# Block sensitive files
 <FilesMatch "^(config\.php|\.env|\.gitignore|composer\.(json|lock)|phpunit\.xml)$">
-    Order allow,deny
-    Deny from all
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
 </FilesMatch>
 
-# Block access to storage and database directories
+# Block log/sql/script files
 <FilesMatch "\.(log|sql|sh|bat|ps1)$">
-    Order allow,deny
-    Deny from all
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
 </FilesMatch>
-
-# PHP Security Settings
-<IfModule mod_php.c>
-    php_flag display_errors Off
-    php_flag log_errors On
-    php_flag expose_php Off
-    php_value session.cookie_httponly 1
-    php_value session.use_strict_mode 1
-    php_value session.cookie_samesite Strict
-</IfModule>

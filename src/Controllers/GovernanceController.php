@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace E2060\Controllers;
 
 use E2060\Core\Database;
+use E2060\Core\TenantManager;
 use E2060\Services\AuthService;
 use E2060\Services\PermissionService;
 
@@ -12,6 +13,7 @@ final class GovernanceController extends Controller
 {
     public function __construct(
         private Database $db,
+        private TenantManager $tenantManager,
         private AuthService $auth,
         private PermissionService $permissions
     ) {
@@ -22,13 +24,16 @@ final class GovernanceController extends Controller
         $user = $this->requireSuperAdmin();
         $committee = $this->committee($_GET['group'] ?? 'bom');
         $members = $this->db->query(
-            'SELECT * FROM school_governance_members WHERE committee=? AND deleted_at IS NULL ORDER BY is_active DESC,position_title,full_name',
-            [$committee]
+            'SELECT * FROM school_governance_members
+             WHERE tenant_id=? AND committee=? AND deleted_at IS NULL
+             ORDER BY is_active DESC,position_title,full_name',
+            [$this->tenantManager->tenantId(), $committee]
         );
         $editId = filter_var($_GET['edit'] ?? null, FILTER_VALIDATE_INT);
         $editing = $editId ? $this->db->queryOne(
-            'SELECT * FROM school_governance_members WHERE id=? AND committee=? AND deleted_at IS NULL',
-            [(int)$editId, $committee]
+            'SELECT * FROM school_governance_members
+             WHERE id=? AND tenant_id=? AND committee=? AND deleted_at IS NULL',
+            [(int)$editId, $this->tenantManager->tenantId(), $committee]
         ) : null;
         $notice = $_SESSION['governance_notice'] ?? null;
         $error = $_SESSION['governance_error'] ?? null;
@@ -59,17 +64,25 @@ final class GovernanceController extends Controller
 
         $values = [$committee, $name, $position, $phone, $email ?: null, $address ?: null, $notes ?: null, $active];
         if ($id > 0) {
-            $existing = $this->db->queryOne('SELECT id FROM school_governance_members WHERE id=? AND committee=? AND deleted_at IS NULL', [$id, $committee]);
+            $existing = $this->db->queryOne(
+                'SELECT id FROM school_governance_members
+                 WHERE id=? AND tenant_id=? AND committee=? AND deleted_at IS NULL',
+                [$id, $this->tenantManager->tenantId(), $committee]
+            );
             if (!$existing) $this->flashRedirect($return, 'The member could not be found in this committee.', true);
             $this->db->execute(
-                'UPDATE school_governance_members SET committee=?,full_name=?,position_title=?,phone=?,email=?,address=?,notes=?,is_active=? WHERE id=?',
-                [...$values, $id]
+                'UPDATE school_governance_members
+                 SET committee=?,full_name=?,position_title=?,phone=?,email=?,address=?,notes=?,is_active=?
+                 WHERE id=? AND tenant_id=?',
+                [...$values, $id, $this->tenantManager->tenantId()]
             );
             $message = 'Committee member details updated.';
         } else {
             $this->db->execute(
-                'INSERT INTO school_governance_members (committee,full_name,position_title,phone,email,address,notes,is_active,created_by) VALUES (?,?,?,?,?,?,?,?,?)',
-                [...$values, (int)$user['id']]
+                'INSERT INTO school_governance_members
+                    (tenant_id,committee,full_name,position_title,phone,email,address,notes,is_active,created_by)
+                 VALUES (?,?,?,?,?,?,?,?,?,?)',
+                [$this->tenantManager->tenantId(), ...$values, (int)$user['id']]
             );
             $message = 'Committee member added.';
         }
@@ -83,8 +96,9 @@ final class GovernanceController extends Controller
         $committee = $this->committee($_POST['committee'] ?? 'bom');
         if ($id < 1) $this->flashRedirect('/governance?group=' . strtolower($committee), 'Select a valid committee member to remove.', true);
         $this->db->execute(
-            'UPDATE school_governance_members SET deleted_at=NOW() WHERE id=? AND committee=? AND deleted_at IS NULL',
-            [$id, $committee]
+            'UPDATE school_governance_members SET deleted_at=NOW()
+             WHERE id=? AND tenant_id=? AND committee=? AND deleted_at IS NULL',
+            [$id, $this->tenantManager->tenantId(), $committee]
         );
         $this->flashRedirect('/governance?group=' . strtolower($committee), 'Committee member removed from the register.');
     }
@@ -94,8 +108,10 @@ final class GovernanceController extends Controller
         $this->requireSuperAdmin();
         $committee = $this->committee($_GET['group'] ?? 'bom');
         $members = $this->db->query(
-            'SELECT * FROM school_governance_members WHERE committee=? AND deleted_at IS NULL ORDER BY is_active DESC,position_title,full_name',
-            [$committee]
+            'SELECT * FROM school_governance_members
+             WHERE tenant_id=? AND committee=? AND deleted_at IS NULL
+             ORDER BY is_active DESC,position_title,full_name',
+            [$this->tenantManager->tenantId(), $committee]
         );
         return $this->view('governance/print', compact('committee', 'members'));
     }

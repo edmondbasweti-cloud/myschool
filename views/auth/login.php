@@ -29,38 +29,59 @@ if (!empty($showUserManual)) {
     $user_manual_display = (string)ob_get_clean();
 }
 $demo_login_panel = '';
-if (strtolower((string)($_ENV['APP_ENV'] ?? '')) === 'development') {
-    $demo_logins = [
-        ['Admin', 'demo.admin@example.test'],
-        ['Teacher', 'demo.teacher@example.test'],
-        ['Student', 'TEST-SEED-2026-001'],
-        ['Parent', 'seed.parent01@example.test'],
-        ['Headteacher', 'demo.headteacher@example.test'],
-        ['Bursar', 'demo.bursar@example.test'],
-        ['Accounts', 'demo.accounts@example.test'],
-        ['Dean of Studies', 'demo.dean@example.test'],
-        ['Librarian', 'demo.librarian@example.test'],
-        ['School Superadmin', 'demo.superadmin@example.test'],
-        ['Platform Super Admin', 'demo.platform@ebassoft.com'],
+$demoAppHost = strtolower((string)parse_url((string)($_ENV['APP_URL'] ?? ''), PHP_URL_HOST));
+$demoAppEnvironment = strtolower((string)($_ENV['APP_ENV'] ?? ''));
+$showDemoLogins = in_array($demoAppEnvironment, ['local', 'development'], true)
+    && in_array($demoAppHost, ['localhost', '127.0.0.1', '::1'], true);
+if ($showDemoLogins) {
+    $demo_schools = [
+        ['code' => 'north', 'name' => 'Demo North School'],
+        ['code' => 'central', 'name' => 'Demo Central School'],
+        ['code' => 'south', 'name' => 'Demo South School'],
     ];
+    $demo_roles = [
+        ['key' => 'superadmin', 'label' => 'School Superadmin'],
+        ['key' => 'admin', 'label' => 'Admin'],
+        ['key' => 'headteacher', 'label' => 'Headteacher'],
+        ['key' => 'teacher', 'label' => 'Teacher'],
+        ['key' => 'student', 'label' => 'Student'],
+        ['key' => 'parent', 'label' => 'Parent'],
+        ['key' => 'dean', 'label' => 'Dean of Studies'],
+        ['key' => 'accounts', 'label' => 'Accounts'],
+        ['key' => 'bursar', 'label' => 'Bursar'],
+        ['key' => 'librarian', 'label' => 'Librarian'],
+    ];
+    $demo_logins = [];
+    foreach ($demo_schools as $demo_school) {
+        foreach ($demo_roles as $demo_role) {
+            $demo_logins[] = [
+                $demo_school['name'],
+                $demo_role['label'],
+                sprintf('demo.%s.%s@example.test', $demo_school['code'], $demo_role['key']),
+            ];
+        }
+    }
+    $demo_logins[] = ['Platform', 'Platform Super Admin', 'demo.platform@ebassoft.com'];
     ob_start();
     ?>
     <div style="margin-top:1rem;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:.75rem;padding:1rem;font-size:.82rem;color:#166534;">
-        <div style="font-weight:700;color:#087A48;margin-bottom:.6rem;font-size:.88rem;">Development demo logins — click a row to fill the form</div>
+        <div style="font-weight:700;color:#087A48;margin-bottom:.6rem;font-size:.88rem;">Local demo logins — click a row to sign in</div>
         <table style="width:100%;border-collapse:collapse;">
             <thead>
                 <tr style="border-bottom:1px solid #bbf7d0;">
+                    <th style="text-align:left;padding:.3rem .4rem;color:#065f38;font-weight:600;">School</th>
                     <th style="text-align:left;padding:.3rem .4rem;color:#065f38;font-weight:600;">Role</th>
-                    <th style="text-align:left;padding:.3rem .4rem;color:#065f38;font-weight:600;">Email / Admission No.</th>
+                    <th style="text-align:left;padding:.3rem .4rem;color:#065f38;font-weight:600;">Login</th>
                     <th style="text-align:left;padding:.3rem .4rem;color:#065f38;font-weight:600;">Password</th>
                 </tr>
             </thead>
             <tbody id="demoRows">
-                <?php foreach ($demo_logins as [$demo_role, $demo_identifier]): ?>
-                    <tr class="demo-row" data-id="<?= htmlspecialchars($demo_identifier, ENT_QUOTES, 'UTF-8') ?>" data-pw="Demo@1234" style="cursor:pointer;">
+                <?php foreach ($demo_logins as [$demo_school, $demo_role, $demo_identifier]): ?>
+                    <tr class="demo-row" data-id="<?= htmlspecialchars($demo_identifier, ENT_QUOTES, 'UTF-8') ?>" data-pw="2027EBAS!" tabindex="0" role="button" style="cursor:pointer;">
+                        <td style="padding:.3rem .4rem;"><?= htmlspecialchars($demo_school, ENT_QUOTES, 'UTF-8') ?></td>
                         <td style="padding:.3rem .4rem;"><?= htmlspecialchars($demo_role, ENT_QUOTES, 'UTF-8') ?></td>
                         <td style="padding:.3rem .4rem;font-family:monospace;"><?= htmlspecialchars($demo_identifier, ENT_QUOTES, 'UTF-8') ?></td>
-                        <td style="padding:.3rem .4rem;font-family:monospace;">Demo@1234</td>
+                        <td style="padding:.3rem .4rem;font-family:monospace;">2027EBAS!</td>
                     </tr>
                 <?php endforeach; ?>
             </tbody>
@@ -89,7 +110,7 @@ $content = <<<HTML
             {$error_display}
             {$success_display}
             
-            <form method="POST" action="{$login_action}" style="display: flex; flex-direction: column; gap: 0.75rem;">
+            <form id="loginForm" method="POST" action="{$login_action}" style="display: flex; flex-direction: column; gap: 0.75rem;">
                 <input type="hidden" name="csrf_token" value="{$csrf_token}">
                 
                 <!-- Login identifier -->
@@ -216,12 +237,18 @@ $content .= '
         });
         // Click-to-fill demo login rows
         document.querySelectorAll(".demo-row").forEach(function(row) {
-            row.addEventListener("click", function() {
+            const submitDemoLogin = function() {
                 document.getElementById("identifier").value = this.dataset.id;
                 document.getElementById("password").value = this.dataset.pw;
-                // Make sure password is shown as dots
                 document.getElementById("password").setAttribute("type", "password");
-                document.getElementById("identifier").focus();
+                document.getElementById("loginForm").requestSubmit();
+            }.bind(row);
+            row.addEventListener("click", submitDemoLogin);
+            row.addEventListener("keydown", function(event) {
+                if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    submitDemoLogin();
+                }
             });
         });
     });

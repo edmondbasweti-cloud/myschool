@@ -6,6 +6,7 @@ namespace E2060\Controllers;
 
 use E2060\Repositories\{TeacherRepository, UserRepository, SubjectRepository, ClassRepository, DepartmentRepository};
 use E2060\Core\Database;
+use E2060\Core\TenantManager;
 use E2060\Services\PermissionService;
 use E2060\Services\EmailService;
 use E2060\Services\UserGuideEmailService;
@@ -21,6 +22,7 @@ class TeacherController extends Controller
         private ClassRepository $classRepo,
         private DepartmentRepository $departmentRepo,
         private Database $db,
+        private TenantManager $tenantManager,
         private PermissionService $permissions,
         ?UserGuideEmailService $userGuideEmails = null
     ) {
@@ -59,17 +61,20 @@ class TeacherController extends Controller
         $dutyTeachers = $this->db->query(
             'SELECT t.id,t.employee_number,u.first_name,u.last_name
              FROM teachers t JOIN users u ON u.id=t.user_id
-             WHERE t.is_active=1 AND t.deleted_at IS NULL AND u.is_active=1 AND u.deleted_at IS NULL
-             ORDER BY u.first_name,u.last_name'
+             WHERE t.tenant_id=? AND u.tenant_id=t.tenant_id
+               AND t.is_active=1 AND t.deleted_at IS NULL AND u.is_active=1 AND u.deleted_at IS NULL
+             ORDER BY u.first_name,u.last_name',
+            [$this->tenantManager->tenantId()]
         );
         $dutyRows = $this->db->query(
             'SELECT r.week_start,t.id AS teacher_id,t.employee_number,u.first_name,u.last_name,t.is_active
              FROM teacher_duty_rosters r
              JOIN teachers t ON t.id=r.teacher_id
              JOIN users u ON u.id=t.user_id
-             WHERE r.academic_year=? AND r.term=?
+             WHERE r.tenant_id=? AND t.tenant_id=r.tenant_id AND u.tenant_id=r.tenant_id
+               AND r.academic_year=? AND r.term=?
              ORDER BY r.week_start DESC,u.first_name,u.last_name',
-            [$academicYear, $term]
+            [$this->tenantManager->tenantId(), $academicYear, $term]
         );
         $dutyWeeks = [];
         $selectedTeacherIds = [];
@@ -134,9 +139,10 @@ class TeacherController extends Controller
             $placeholders = implode(',', array_fill(0, count($teacherIds), '?'));
             $activeTeachers = $this->db->query(
                 "SELECT t.id FROM teachers t JOIN users u ON u.id=t.user_id
-                 WHERE t.id IN ({$placeholders}) AND t.is_active=1 AND t.deleted_at IS NULL
+                 WHERE t.id IN ({$placeholders}) AND t.tenant_id=? AND u.tenant_id=t.tenant_id
+                   AND t.is_active=1 AND t.deleted_at IS NULL
                    AND u.is_active=1 AND u.deleted_at IS NULL",
-                $teacherIds
+                [...$teacherIds, $this->tenantManager->tenantId()]
             );
             $activeTeacherIds = array_map(static fn(array $teacher): int => (int)$teacher['id'], $activeTeachers);
             sort($teacherIds);
@@ -149,13 +155,15 @@ class TeacherController extends Controller
             $pdo->beginTransaction();
             try {
                 $this->db->execute(
-                    'DELETE FROM teacher_duty_rosters WHERE academic_year=? AND term=? AND week_start=?',
-                    [$academicYear, $term, $weekStart]
+                    'DELETE FROM teacher_duty_rosters
+                     WHERE tenant_id=? AND academic_year=? AND term=? AND week_start=?',
+                    [$this->tenantManager->tenantId(), $academicYear, $term, $weekStart]
                 );
                 foreach ($teacherIds as $teacherId) {
                     $this->db->execute(
-                        'INSERT INTO teacher_duty_rosters (academic_year,term,week_start,teacher_id) VALUES (?,?,?,?)',
-                        [$academicYear, $term, $weekStart, $teacherId]
+                        'INSERT INTO teacher_duty_rosters (tenant_id,academic_year,term,week_start,teacher_id)
+                         VALUES (?,?,?,?,?)',
+                        [$this->tenantManager->tenantId(), $academicYear, $term, $weekStart, $teacherId]
                     );
                 }
                 $pdo->commit();

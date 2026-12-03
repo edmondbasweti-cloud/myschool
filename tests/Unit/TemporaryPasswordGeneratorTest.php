@@ -16,4 +16,11 @@ class TemporaryPasswordGeneratorTest extends TestCase
         self::assertSame(18, strlen($password));
         self::assertMatchesRegularExpression('/^[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*]{18}$/', $password);
     }
+
+    public function testGeneratesReadableRegistrationAdminPasswordWithUniqueSuffix(): void
+    {
+        $password = TemporaryPasswordGenerator::generateRegistrationAdmin();
+
+        self::assertMatchesRegularExpression('/^2027EBAS![ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/', $password);
+    }
 }
