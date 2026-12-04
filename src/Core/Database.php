@@ -5,6 +5,7 @@ namespace E2060\Core;
 
 use PDO;
 use PDOException;
+use PDOStatement;
 use Exception;
 
 /**
@@ -109,8 +110,7 @@ class Database
      */
     public function query(string $sql, array $params = []): array
     {
-        $stmt = $this->getConnection()->prepare($sql);
-        $stmt->execute($params);
+        $stmt = $this->prepareAndExecute($sql, $params);
         return $stmt->fetchAll();
     }
 
@@ -119,8 +119,7 @@ class Database
      */
     public function queryOne(string $sql, array $params = []): ?array
     {
-        $stmt = $this->getConnection()->prepare($sql);
-        $stmt->execute($params);
+        $stmt = $this->prepareAndExecute($sql, $params);
         $result = $stmt->fetch();
         return $result ?: null;
     }
@@ -130,9 +129,32 @@ class Database
      */
     public function execute(string $sql, array $params = []): int
     {
-        $stmt = $this->getConnection()->prepare($sql);
-        $stmt->execute($params);
+        $stmt = $this->prepareAndExecute($sql, $params);
         return $stmt->rowCount();
+    }
+
+    private function prepareAndExecute(string $sql, array $params): PDOStatement
+    {
+        $stmt = $this->getConnection()->prepare($sql);
+        $position = 1;
+
+        foreach ($params as $key => $value) {
+            $parameter = is_int($key)
+                ? $position++
+                : ':' . ltrim((string)$key, ':');
+            $type = match (true) {
+                $value === null => PDO::PARAM_NULL,
+                is_bool($value) => PDO::PARAM_BOOL,
+                is_int($value) => PDO::PARAM_INT,
+                is_resource($value) => PDO::PARAM_LOB,
+                default => PDO::PARAM_STR,
+            };
+
+            $stmt->bindValue($parameter, $value, $type);
+        }
+
+        $stmt->execute();
+        return $stmt;
     }
 
     /**
