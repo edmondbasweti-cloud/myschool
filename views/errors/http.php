@@ -8,7 +8,7 @@ $primaryActionPath = is_string($primaryAction) && str_starts_with($primaryAction
     : $primaryAction;
 $safePrimaryAction = is_string($primaryActionPath) ? htmlspecialchars($primaryActionPath, ENT_QUOTES, 'UTF-8') : null;
 $safePrimaryLabel = is_string($primaryLabel) ? htmlspecialchars($primaryLabel, ENT_QUOTES, 'UTF-8') : null;
-$logoPath = htmlspecialchars(app_path('/assets/images/ebas-softwares-logo.png'), ENT_QUOTES, 'UTF-8');
+$logoPath = htmlspecialchars(app_path('/assets/images/ebas-softwares-logo.jpg'), ENT_QUOTES, 'UTF-8');
 ?>
 <!doctype html>
 <html lang="en">

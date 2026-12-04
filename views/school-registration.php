@@ -325,7 +325,7 @@ input:focus,select:focus{border-color:var(--g);box-shadow:0 0 0 3px #d8f0e2;outl
 <!-- NAV -->
 <nav class="nav">
     <div class="nav-brand">
-        <img class="nav-logo" src="/assets/images/ebas-softwares-logo.png" alt="EBAS SOFTWARES" onerror="this.style.display='none'">
+        <img class="nav-logo" src="/assets/images/ebas-softwares-logo.jpg" alt="EBAS SOFTWARES" onerror="this.style.display='none'">
         <div class="nav-name">EBAS SOFTWARES <span>School Management System</span></div>
     </div>
     <div class="nav-right">

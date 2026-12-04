@@ -195,7 +195,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; b
         </button>
         <a class="topnav-back-button" href="/dashboard" aria-label="Go back to the previous page" title="Go back"><span aria-hidden="true">←</span><span class="topnav-back-label">Back</span></a>
         <a href="/dashboard" class="topnav-brand">
-            <img class="topnav-logo" src="<?= app_path('/assets/images/ebas-softwares-logo.png') ?>" alt="EBAS SOFTWARES">
+            <img class="topnav-logo" src="<?= app_path('/assets/images/ebas-softwares-logo.jpg') ?>" alt="EBAS SOFTWARES">
         </a>
     </div>
     <div class="global-search" id="globalSearch">

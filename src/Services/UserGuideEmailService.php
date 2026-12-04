@@ -167,7 +167,7 @@ final class UserGuideEmailService
             }
         }
 
-        $logoUrl = $baseUrl !== '' ? $baseUrl . '/assets/images/ebas-softwares-logo.png' : '';
+        $logoUrl = $baseUrl !== '' ? $baseUrl . '/assets/images/ebas-softwares-logo.jpg' : '';
         $logo = $logoUrl !== ''
             ? '<img src="' . $escape($logoUrl) . '" width="170" alt="EBAS SOFTWARES" style="border:0;display:block;height:auto;max-width:100%;">'
             : '<strong style="color:#fff;font-size:18px;">EBAS SOFTWARES</strong>';

@@ -60,7 +60,7 @@ final class UserGuideEmailServiceTest extends TestCase
         }
 
         self::assertStringContainsString('https://greenfield.example.test/myschool/login', $message['body']);
-        self::assertStringContainsString('https://greenfield.example.test/myschool/assets/images/ebas-softwares-logo.png', $message['body']);
+        self::assertStringContainsString('https://greenfield.example.test/myschool/assets/images/ebas-softwares-logo.jpg', $message['body']);
         self::assertStringContainsString('Ava &lt;script&gt;', $message['body']);
         self::assertStringContainsString('&lt;b&gt;Greenfield&lt;/b&gt;', $message['body']);
         self::assertStringNotContainsString('<script>', $message['body']);

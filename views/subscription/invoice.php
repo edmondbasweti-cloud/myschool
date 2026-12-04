@@ -35,7 +35,7 @@ $billingCycle = ucfirst((string)($invoice['billing_cycle'] ?? 'monthly'));
     <main class="invoice">
         <header class="letterhead">
             <div class="brand">
-                <img src="/assets/images/ebas-softwares-logo.png" alt="<?= $e($companyName) ?> logo" onerror="this.hidden=true;this.nextElementSibling.hidden=false">
+                <img src="/assets/images/ebas-softwares-logo.jpg" alt="<?= $e($companyName) ?> logo" onerror="this.hidden=true;this.nextElementSibling.hidden=false">
                 <div class="company-name" hidden><?= $e($companyName) ?></div>
             </div>
             <div class="company-details-list">

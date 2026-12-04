@@ -63,7 +63,7 @@
     <div class="wrap">
         <div class="card">
             <div class="logo">
-                <img src="<?= app_path('/assets/images/ebas-softwares-logo.png') ?>" alt="EBAS SOFTWARES — Innovative Solutions for a Smarter Tomorrow">
+                <img src="<?= app_path('/assets/images/ebas-softwares-logo.jpg') ?>" alt="EBAS SOFTWARES — Innovative Solutions for a Smarter Tomorrow">
                 <p>Platform Administration</p>
             </div>
 

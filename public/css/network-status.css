@@ -1,5 +1,4 @@
-.network-alert[hidden],
-.network-alert__spinner[hidden] {
+.network-alert[hidden] {
     display: none;
 }
 
@@ -68,26 +67,11 @@
     outline-offset: 2px;
 }
 
-.network-alert__spinner {
-    display: inline-block;
-    width: 2rem;
-    height: 2rem;
-    border: 3px solid #d5e5dc;
-    border-top-color: #087a48;
-    border-radius: 50%;
-    animation: network-alert-spin .8s linear infinite;
-}
-
-@keyframes network-alert-spin {
-    to { transform: rotate(360deg); }
-}
-
 @keyframes network-alert-red-glow {
     from { box-shadow: 0 0 0 2px rgb(220 38 38 / 12%), 0 0 12px 3px rgb(220 38 38 / 38%); }
     to { box-shadow: 0 0 0 4px rgb(220 38 38 / 24%), 0 0 26px 8px rgb(220 38 38 / 62%); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .network-alert__spinner { animation-duration: 2s; }
     .network-alert--offline .network-alert__card { animation: none; }
 }

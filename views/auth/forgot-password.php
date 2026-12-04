@@ -16,7 +16,7 @@ foreach ([
 $content = '
 <main style="min-height:100vh;display:grid;place-items:center;padding:1rem;background:#f7faf8;">
     <section style="width:min(27rem,100%);padding:1.5rem;border:1px solid #d5e5dc;border-radius:1rem;background:#fff;box-shadow:0 12px 32px rgb(8 122 72 / 10%);">
-        <img src="/assets/images/ebas-softwares-logo.png" alt="EBAS SOFTWARES" style="display:block;width:min(17rem,100%);max-height:5rem;object-fit:contain;margin:0 auto 1.25rem;">
+        <img src="/assets/images/ebas-softwares-logo.jpg" alt="EBAS SOFTWARES" width="1043" height="377" fetchpriority="high" decoding="async" style="display:block;width:min(17rem,100%);max-height:5rem;object-fit:contain;margin:0 auto 1.25rem;">
         <h1 style="margin:0 0 .5rem;color:#087A48;font-size:1.5rem;">Forgot your password?</h1>
         <p style="margin:0 0 1rem;color:#43564b;line-height:1.5;">Enter the email address registered to your account. If it can receive email, we will send a password reset link.</p>
         ' . $feedback . '
@@ -31,4 +31,5 @@ $content = '
     </section>
 </main>';
 
+$loadPageExportScript = false;
 require BASE_PATH . '/views/layout/app.php';

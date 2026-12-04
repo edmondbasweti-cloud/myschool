@@ -13,7 +13,7 @@ $schoolLogoPath = str_replace('\\', '/', trim((string)($_ENV['SCHOOL_LOGO_PATH']
 $schoolLogoUrl = str_starts_with($schoolLogoPath, 'public/')
     ? app_path('/' . substr($schoolLogoPath, 7))
     : '';
-$companyLogoUrl = app_path('/assets/images/ebas-softwares-logo.png');
+$companyLogoUrl = app_path('/assets/images/ebas-softwares-logo.jpg');
 $method = ucwords(str_replace('_', ' ', (string)($payment['payment_method'] ?? '')));
 $paidAt = strtotime((string)($payment['paid_at'] ?? $payment['created_at'] ?? 'now'));
 $receiptNo = 'EBAS-RCP-' . date('Ymd', $paidAt) . '-' . str_pad((string)$payment['id'], 5, '0', STR_PAD_LEFT);

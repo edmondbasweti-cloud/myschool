@@ -35,7 +35,7 @@ $showPwaInstallPrompt = $pwaPromptStartedAt > 0
     <link rel="manifest" href="<?= app_path('/manifest.json') ?>">
     <link rel="apple-touch-icon" href="<?= app_path('/assets/images/icon-180.png') ?>">
     <link rel="stylesheet" href="<?= app_path('/css/pwa-install.css?v=2') ?>">
-    <link rel="stylesheet" href="<?= app_path('/css/network-status.css?v=2') ?>">
+    <link rel="stylesheet" href="<?= app_path('/css/network-status.css?v=3') ?>">
     <style>
         /* Auth / standalone page styles (login etc.) */
         body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
@@ -131,7 +131,6 @@ $showPwaInstallPrompt = $pwaPromptStartedAt > 0
     <?php endif; ?>
     <aside id="network-alert" class="network-alert" aria-live="assertive" hidden>
         <div class="network-alert__card" role="alertdialog" aria-modal="true" aria-labelledby="network-alert-title" aria-describedby="network-alert-message">
-            <span id="network-alert-spinner" class="network-alert__spinner" aria-hidden="true" hidden></span>
             <h2 id="network-alert-title"></h2>
             <p id="network-alert-message"></p>
             <div class="network-alert__actions">
@@ -141,8 +140,10 @@ $showPwaInstallPrompt = $pwaPromptStartedAt > 0
         </div>
     </aside>
     <script>window.csrfToken = '<?= $_SESSION['csrf_token'] ?? '' ?>';</script>
+    <?php if ($loadPageExportScript ?? true): ?>
     <script src="<?= app_path('/js/page-export.js') ?>" defer></script>
+    <?php endif; ?>
     <script src="<?= app_path('/js/pwa-install.js?v=3') ?>" defer></script>
-    <script src="<?= app_path('/js/network-status.js?v=2') ?>" defer></script>
+    <script src="<?= app_path('/js/network-status.js?v=3') ?>" defer></script>
 </body>
 </html>

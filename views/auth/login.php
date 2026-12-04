@@ -20,7 +20,7 @@ $school_name_display = htmlspecialchars((string)($schoolName ?? 'School Name'), 
 $login_action = app_path('/login');
 $forgot_password_action = app_path('/forgot-password');
 $register_school_action = app_path('/register-school');
-$logo_url = app_path('/assets/images/ebas-softwares-logo.png');
+$logo_url = app_path('/assets/images/ebas-softwares-logo.jpg');
 $user_manual_display = '';
 if (!empty($showUserManual)) {
     $manual_expiry_display = (string)($userManualExpiresAt ?? '');
@@ -98,7 +98,7 @@ $content = <<<HTML
         <!-- Logo and Title -->
         <div style="text-align: center; margin-bottom: 0.5rem;">
             <h1 style="margin: 0 auto; max-width: 16rem;">
-                <img src="{$logo_url}" alt="EBAS SOFTWARES — Innovative Solutions for a Smarter Tomorrow" style="display: block; width: 100%; max-height: 5.5rem; object-fit: contain;">
+                <img src="{$logo_url}" alt="EBAS SOFTWARES — Innovative Solutions for a Smarter Tomorrow" width="1043" height="377" fetchpriority="high" decoding="async" style="display: block; width: 100%; max-height: 5.5rem; object-fit: contain;">
             </h1>
             <p style="font-size: 0.95rem; font-weight: 700; color: #087A48; margin: 0.2rem 0 0;">{$school_name_display}</p>
         </div>
@@ -254,4 +254,5 @@ $content .= '
     });
 </script>';
 
+$loadPageExportScript = false;
 require BASE_PATH . '/views/layout/app.php';
