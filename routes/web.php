@@ -403,9 +403,9 @@ $router->get('/api/users/search', [SystemController::class, 'searchUsers'], [Aut
 // ----------------------------------------------------------------
 // Super-Admin / Platform routes (no school tenant required)
 // ----------------------------------------------------------------
-$router->get('/super-admin',          [SuperAdminController::class, 'showLogin']);
-$router->get('/super-admin/login',    [SuperAdminController::class, 'showLogin']);
-$router->post('/super-admin/login',   [SuperAdminController::class, 'login'], [RateLimitMiddleware::class]);
+$router->get('/super-admin',          [AuthController::class, 'showLogin']);
+$router->get('/super-admin/login',    [AuthController::class, 'showLogin']);
+$router->post('/super-admin/login',   [AuthController::class, 'login'], [RateLimitMiddleware::class]);
 $router->get('/super-admin/logout',   [SuperAdminController::class, 'logout']);
 $router->get('/super-admin/profile', [SuperAdminController::class, 'profile']);
 $router->post('/super-admin/profile', [SuperAdminController::class, 'updateProfile']);

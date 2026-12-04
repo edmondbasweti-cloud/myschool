@@ -477,9 +477,9 @@ input:focus,select:focus{border-color:var(--g);box-shadow:0 0 0 3px #d8f0e2;outl
                 <li>Export student lists to PDF &amp; Excel</li>
                 <li>Finance reports &amp; trial balance exports</li>
                 <li>Bulk report card PDF download</li>
-                <li>Automated school database backups</li>
+                <li>Automated backups of shared school data</li>
                 <li>Configurable backup retention period</li>
-                <li>Per-school isolated backup &amp; restore</li>
+                <li>Platform-wide database backups and per-school file storage</li>
             </ul>
         </div>
 
@@ -522,9 +522,9 @@ input:focus,select:focus{border-color:var(--g);box-shadow:0 0 0 3px #d8f0e2;outl
             <span class="why-num">03</span>
             <div class="why-icon"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg></div>
             <h3>Enterprise-Grade Security</h3>
-            <p>Your school data is stored in a dedicated, isolated database — never shared with other schools. Argon2id password hashing, CSRF protection, and full audit trails included.</p>
+            <p>Your school's records live in the shared platform database and are isolated using a unique tenant ID and access controls. Argon2id password hashing, CSRF protection, and full audit trails are included.</p>
             <ul>
-                <li>Dedicated database per school</li>
+                <li>Unique tenant ID and school-scoped data access</li>
                 <li>Argon2id password hashing</li>
                 <li>Complete audit trail</li>
                 <li>Role-based access control</li>
@@ -642,7 +642,7 @@ input:focus,select:focus{border-color:var(--g);box-shadow:0 0 0 3px #d8f0e2;outl
         <div class="mod" role="button" tabindex="0" data-mod="governance"><div class="mod-dot"><svg aria-hidden="true"><use href="#icon-governance"/></svg></div><div><div class="mod-name">Governance</div><div class="mod-desc">Board members, meetings</div></div><span class="mod-arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg></span></div>
         <div class="mod" role="button" tabindex="0" data-mod="security"><div class="mod-dot"><svg aria-hidden="true"><use href="#icon-security"/></svg></div><div><div class="mod-name">Security &amp; Audit</div><div class="mod-desc">Audit logs, role permissions</div></div><span class="mod-arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg></span></div>
         <div class="mod" role="button" tabindex="0" data-mod="analytics"><div class="mod-dot"><svg aria-hidden="true"><use href="#icon-analytics"/></svg></div><div><div class="mod-name">Analytics</div><div class="mod-desc">Platform-wide reporting</div></div><span class="mod-arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg></span></div>
-        <div class="mod" role="button" tabindex="0" data-mod="saas"><div class="mod-dot"><svg aria-hidden="true"><use href="#icon-platform"/></svg></div><div><div class="mod-name">Multi-tenant SaaS</div><div class="mod-desc">Each school gets its own database</div></div><span class="mod-arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg></span></div>
+        <div class="mod" role="button" tabindex="0" data-mod="saas"><div class="mod-dot"><svg aria-hidden="true"><use href="#icon-platform"/></svg></div><div><div class="mod-name">Multi-tenant SaaS</div><div class="mod-desc">Unique school IDs with isolated records in one shared database</div></div><span class="mod-arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg></span></div>
     </div>
 </section>
 
@@ -671,7 +671,7 @@ input:focus,select:focus{border-color:var(--g);box-shadow:0 0 0 3px #d8f0e2;outl
     </div>
     <div class="how-grid">
         <div class="how-step"><div class="how-num">1</div><h3>Submit registration</h3><p>Fill in your school name, administrator details, and choose a plan. Takes less than 2 minutes.</p></div>
-        <div class="how-step"><div class="how-num">2</div><h3>Admin review</h3><p>Our platform team reviews your request and provisions a dedicated school database for you.</p></div>
+        <div class="how-step"><div class="how-num">2</div><h3>Admin review</h3><p>Our platform team reviews your request, assigns your school a unique tenant ID, and prepares its isolated records in the shared database.</p></div>
         <div class="how-step"><div class="how-num">3</div><h3>Receive credentials</h3><p>You receive a secure temporary password. Sign in and change it immediately on first login.</p></div>
         <div class="how-step"><div class="how-num">4</div><h3>Start managing</h3><p>Add students, teachers, classes, and fee structures. Your school is live and ready to use.</p></div>
     </div>
@@ -716,7 +716,7 @@ input:focus,select:focus{border-color:var(--g);box-shadow:0 0 0 3px #d8f0e2;outl
                 <?php endforeach; ?>
                 <?php if (empty($features)): ?>
                     <li>All platform modules</li>
-                    <li>Dedicated school database</li>
+                    <li>School-scoped access in the shared database</li>
                     <li>Email &amp; SMS support</li>
                 <?php endif; ?>
             </ul>
@@ -734,7 +734,7 @@ input:focus,select:focus{border-color:var(--g);box-shadow:0 0 0 3px #d8f0e2;outl
             <p>Join schools already using EBAS to streamline administration, improve fee collection, and deliver better education outcomes.</p>
             <div class="form-trust">
                 <div class="form-trust-item"><div class="form-trust-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></div>No credit card required to register</div>
-                <div class="form-trust-item"><div class="form-trust-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg></div>Your data is isolated in a dedicated database</div>
+                <div class="form-trust-item"><div class="form-trust-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg></div>Your school records are scoped by a unique tenant ID</div>
                 <div class="form-trust-item"><div class="form-trust-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m13 2-3 8h7l-6 12 2-9H6l7-11Z"/></svg></div>Provisioned within 24 hours of approval</div>
                 <div class="form-trust-item"><div class="form-trust-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8A8.5 8.5 0 0 1 8.7 3.9a8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z"/></svg></div>Dedicated onboarding support included</div>
             </div>
@@ -789,7 +789,7 @@ input:focus,select:focus{border-color:var(--g);box-shadow:0 0 0 3px #d8f0e2;outl
                     </select>
                 </label>
                 <div class="plan-preview" id="plan-details" aria-live="polite"></div>
-                <p class="form-note">Your request is reviewed before any account or database is created. The administrator must change the temporary password at first login.</p>
+                <p class="form-note">Your request is reviewed before a school tenant and administrator account are provisioned in the shared platform database. The administrator must change the temporary password at first login.</p>
                 <button class="submit-btn" type="submit">Submit school registration &rarr;</button>
             </form>
         </div>
@@ -1051,9 +1051,9 @@ const MOD_DATA = {
     features:['School-wide KPI dashboard','Enrolment trends by year and class','Academic performance heatmaps','Fee collection rate and outstanding balance charts','Attendance rate trends','Staff headcount and leave analytics','Custom date-range report builder','Export reports to PDF and Excel']
   },
   saas:{
-    icon:'#icon-platform',title:'Multi-tenant SaaS',subtitle:'Isolated Databases · Custom Subdomains · Per-school Config',
-    desc:'Every school on the EBAS platform gets its own isolated database — your data is never mixed with another school\'s. Each tenant has its own subdomain, branding, and configuration.',
-    features:['Dedicated MySQL database per school','Custom subdomain per school (school.ebas.co.ke)','Per-school branding and logo','Independent user and role management','Data isolation — no cross-tenant access','Automated provisioning within 24 hours','Independent backup and restore per school','Super-admin platform dashboard for all tenants']
+    icon:'#icon-platform',title:'Multi-tenant SaaS',subtitle:'Unique Tenant IDs · Custom Subdomains · Per-school Config',
+    desc:'All schools use the shared platform database. Each school receives a unique tenant ID, and school records are scoped to that ID with access controls. Each tenant can have its own subdomain, branding, and configuration.',
+    features:['Shared MySQL database with tenant-ID isolation','Custom subdomain per school (school.ebas.co.ke)','Per-school branding and logo','Independent user and role management','Tenant-scoped access controls','Automated provisioning within 24 hours','Platform-wide database backups and per-school file storage','Super-admin platform dashboard for all tenants']
   }
 };
 const backdrop = document.getElementById('modModal');

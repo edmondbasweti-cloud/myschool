@@ -33,12 +33,16 @@ class TenantMiddleware
         if ($requestPath === '' || $requestPath === false) {
             $requestPath = '/';
         }
+        $isCentralLoginPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
+            && in_array($requestPath, ['/login', '/login/', '/super-admin/login', '/super-admin/login/'], true);
 
         // Platform routes bypass tenant resolution
         $isPlatformRequest = $requestPath === '/setup/registry'
             || $requestPath === '/register-school'
-            || $requestPath === '/super-admin'
-            || str_starts_with($requestPath, '/super-admin/');
+            || (
+                ($requestPath === '/super-admin' || str_starts_with($requestPath, '/super-admin/'))
+                && !in_array($requestPath, ['/super-admin/login', '/super-admin/login/'], true)
+            );
         if ($isPlatformRequest) {
             $next();
             return;
@@ -66,9 +70,11 @@ class TenantMiddleware
             throw $e;
         }
 
+        if ($this->tenantManager->hasTenant() || $isCentralLoginPost) {
+            $this->database->useSharedConnection($this->tenantManager->databaseConnection());
+        }
+
         // Remember tenant in cookie for central-host logins
-        $isCentralLoginPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
-            && $requestPath === '/login';
         if ($this->tenantManager->hasTenant()
             && $this->tenantManager->isCentralHost()
             && !$isCentralLoginPost) {

@@ -59,7 +59,7 @@ $formatKes = static function ($amount): string {
     <section class="registration-heading">
         <div class="eyebrow">School onboarding</div>
         <h1>Registration requests</h1>
-        <p>Review every public school request before provisioning. Rejected requests do not create a tenant database.</p>
+        <p>Review every public school request before provisioning. Approved schools receive a unique tenant ID and use the shared platform database.</p>
         <p>Shareable public form: <a href="/register-school" target="_blank" rel="noopener">/register-school</a></p>
     </section>
     <?php if (!empty($success)): ?><div class="registration-notice registration-success" role="status"><?= $h($success) ?></div><?php endif; ?>
@@ -96,7 +96,7 @@ $formatKes = static function ($amount): string {
                         <input type="hidden" name="request_id" value="<?= (int)$request['id'] ?>">
                         <button class="registration-button approve-button" type="submit">Approve &amp; create school</button>
                     </form>
-                    <form method="post" action="/super-admin/registrations/reject" onsubmit="return confirm('Reject this registration? No school database will be created.')">
+                    <form method="post" action="/super-admin/registrations/reject" onsubmit="return confirm('Reject this registration? No school tenant or administrator account will be created.')">
                         <input type="hidden" name="csrf_token" value="<?= $h(\E2060\Middleware\CsrfMiddleware::token()) ?>">
                         <input type="hidden" name="request_id" value="<?= (int)$request['id'] ?>">
                         <button class="registration-button reject-button" type="submit">Reject</button>
@@ -115,7 +115,7 @@ $formatKes = static function ($amount): string {
                 <h2 id="approval-progress-title">Creating the school</h2>
             </div>
         </div>
-        <p class="approval-progress-description" id="approval-progress-description">Setting up <strong id="approval-school-name">your school</strong>. Database creation and migrations can take a little while.</p>
+        <p class="approval-progress-description" id="approval-progress-description">Setting up <strong id="approval-school-name">your school</strong>, assigning its unique tenant ID, and preparing its records in the shared database.</p>
         <div class="approval-progress-track" role="progressbar" aria-label="School setup progress" aria-valuetext="School setup is in progress"><span></span></div>
         <div class="approval-elapsed"><span>Time elapsed</span><strong id="approval-elapsed" aria-live="polite" aria-atomic="true">0 seconds</strong></div>
         <p class="approval-progress-note">Please keep this page open. The approval button is disabled while setup runs.</p>

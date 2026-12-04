@@ -373,7 +373,8 @@ HTML;
         $ipAddress = filter_var($ipAddress, FILTER_VALIDATE_IP) !== false ? $ipAddress : 'unknown';
         $path = parse_url((string)($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
         $path = is_string($path) && $path !== '' ? $path : '/';
-        $scope = $this->getRateLimitCategory() ?? strtolower($path);
+        $isLoginRoute = (bool)preg_match('#/(?:super-admin/)?login/?$#i', $path);
+        $scope = $isLoginRoute ? 'login' : ($this->getRateLimitCategory() ?? strtolower($path));
 
         return hash('sha256', strtolower($ipAddress) . "\0" . $scope);
     }
@@ -385,7 +386,7 @@ HTML;
     {
         $uri = (string)(parse_url((string)($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH) ?: '');
 
-        if (str_ends_with($uri, '/super-admin/login')) {
+        if (preg_match('#/(?:super-admin/)?login/?$#i', $uri)) {
             return 10;
         }
 
@@ -431,7 +432,7 @@ HTML;
     {
         $uri = (string)(parse_url((string)($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH) ?: '');
 
-        return str_ends_with($uri, '/super-admin/login') ? 900 : 60;
+        return preg_match('#/(?:super-admin/)?login/?$#i', $uri) ? 900 : 60;
     }
 
     /**

@@ -45,7 +45,8 @@ final class TenantManager
         if ($tenant === null) {
             $host = $this->currentHost();
             if ($slug === null && ($host === '' || $host === 'localhost'
-                || filter_var(trim($host, '[]'), FILTER_VALIDATE_IP))) {
+                || filter_var(trim($host, '[]'), FILTER_VALIDATE_IP)
+                || $this->isCentralHost())) {
                 return;
             }
             $tenant = $this->fetchByDomain($host);
@@ -211,13 +212,10 @@ final class TenantManager
         // 2. Central-host login POST
         if ($this->isCentralHost()
             && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
-            && $path === '/login') {
-            $identifier = $_POST['identifier'] ?? '';
+            && in_array($path, ['/login', '/login/', '/super-admin/login', '/super-admin/login/'], true)) {
+            $identifier = $_POST['identifier'] ?? $_POST['email'] ?? '';
             $password   = $_POST['password']   ?? '';
             if (!is_string($identifier) || !is_string($password)) {
-                return null;
-            }
-            if ($this->hasValidSuperAdminCredentials($identifier, $password)) {
                 return null;
             }
             return $this->resolveTenantSlugForLogin($identifier, $password);
@@ -266,15 +264,16 @@ final class TenantManager
         return $slug;
     }
 
-    private function hasValidSuperAdminCredentials(string $identifier, string $password): bool
+    public function verifyPlatformAdminCredentials(string $email, string $password): bool
     {
-        if (!filter_var($identifier, FILTER_VALIDATE_EMAIL) || $password === '') {
+        $email = strtolower(trim($email));
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || $password === '') {
             return false;
         }
         $stmt = $this->registry()->prepare(
             'SELECT password_hash FROM tenant_admins WHERE email = ? AND is_active = 1 LIMIT 1'
         );
-        $stmt->execute([$identifier]);
+        $stmt->execute([$email]);
         $hash = $stmt->fetchColumn();
         return is_string($hash) && password_verify($password, $hash);
     }
@@ -286,99 +285,63 @@ final class TenantManager
             return null;
         }
 
-        // Single-DB: query users table directly with tenant join
-        $db = $this->mainDb();
-        if ($db === null) {
+        try {
+            $db = $this->registry();
+            if (filter_var($identifier, FILTER_VALIDATE_EMAIL)) {
+                $stmt = $db->prepare('
+                    SELECT t.slug, u.password_hash
+                    FROM users u
+                    JOIN tenants t ON t.id = u.tenant_id
+                    WHERE u.email = ? AND u.is_active = 1 AND u.deleted_at IS NULL
+                      AND t.is_active = 1
+                    LIMIT 11
+                ');
+                $stmt->execute([$identifier]);
+            } else {
+                $stmt = $db->prepare('
+                    SELECT t.slug, u.password_hash
+                    FROM students s
+                    JOIN users u ON u.id = s.portal_user_id AND u.tenant_id = s.tenant_id
+                    JOIN roles r ON r.id = u.role_id AND r.tenant_id = u.tenant_id
+                    JOIN tenants t ON t.id = u.tenant_id
+                    WHERE s.admission_number = ? AND s.status = \'Active\'
+                      AND s.is_active = 1 AND s.deleted_at IS NULL
+                      AND u.is_active = 1 AND u.deleted_at IS NULL
+                      AND t.is_active = 1 AND LOWER(r.name) = \'student\'
+                    LIMIT 11
+                ');
+                $stmt->execute([$identifier]);
+            }
+            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        } catch (RuntimeException $exception) {
+            $this->centralLoginResolutionError = 'unavailable';
+            error_log('Central login account lookup failed: ' . $exception->getMessage());
             return null;
         }
 
-        try {
-            $stmt = $db->prepare('
-                SELECT t.slug, u.password_hash, t.is_active
-                FROM users u
-                JOIN tenants_map t ON t.id = u.tenant_id
-                WHERE u.email = ? AND u.deleted_at IS NULL
-                LIMIT 10
-            ');
-            // tenants_map is a view — fall back to direct join via registry
-            $stmt->execute([$identifier]);
-            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-        } catch (PDOException) {
-            // Fall back: look up all tenants and check each
-            $rows = $this->resolveLoginAcrossTenants($identifier);
+        if (count($rows) === 1) {
+            return (string)$rows[0]['slug'];
         }
 
-        $matches = array_filter(
-            $rows,
-            static fn($r) => password_verify($password, (string)($r['password_hash'] ?? ''))
-        );
-        $matches = array_values($matches);
+        if (count($rows) > 10) {
+            $this->centralLoginResolutionError = 'ambiguous';
+            return null;
+        }
+
+        $matches = [];
+        foreach ($rows as $row) {
+            if (password_verify($password, (string)($row['password_hash'] ?? ''))) {
+                $matches[(string)$row['slug']] = true;
+            }
+        }
 
         if (count($matches) === 1) {
-            return $matches[0]['slug'];
+            return (string)array_key_first($matches);
         }
         if (count($matches) > 1) {
             $this->centralLoginResolutionError = 'ambiguous';
         }
         return null;
-    }
-
-    private function resolveLoginAcrossTenants(string $identifier): array
-    {
-        $tenants = $this->allTenants();
-        $db      = $this->mainDb();
-        if ($db === null || empty($tenants)) {
-            return [];
-        }
-
-        $rows = [];
-        foreach ($tenants as $tenant) {
-            try {
-                $stmt = $db->prepare(
-                    'SELECT u.password_hash FROM users u
-                     WHERE u.tenant_id = ? AND u.email = ? AND u.deleted_at IS NULL LIMIT 1'
-                );
-                $stmt->execute([(int)$tenant['id'], $identifier]);
-                $user = $stmt->fetch(PDO::FETCH_ASSOC);
-                if ($user) {
-                    $rows[] = [
-                        'slug'          => $tenant['slug'],
-                        'password_hash' => $user['password_hash'],
-                        'is_active'     => $tenant['is_active'],
-                    ];
-                }
-            } catch (PDOException) {
-                $this->centralLoginResolutionError = 'unavailable';
-            }
-        }
-        return $rows;
-    }
-
-    private function mainDb(): ?PDO
-    {
-        $host   = $_ENV['DB_HOST']     ?? 'localhost';
-        $port   = (int)($_ENV['DB_PORT'] ?? 3306);
-        $dbName = $_ENV['DB_DATABASE'] ?? '';
-        $user   = $_ENV['DB_USERNAME'] ?? 'root';
-        $pass   = $_ENV['DB_PASSWORD'] ?? '';
-
-        if ($dbName === '') {
-            return null;
-        }
-
-        try {
-            return new PDO(
-                "mysql:host={$host};port={$port};dbname={$dbName};charset=utf8mb4",
-                $user,
-                $pass,
-                DatabaseConnectionOptions::forHost($host, [
-                    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                    PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                ])
-            );
-        } catch (PDOException) {
-            return null;
-        }
     }
 
     private function stripBasePath(string $path): string

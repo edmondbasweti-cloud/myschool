@@ -8,8 +8,8 @@ use RuntimeException;
 /**
  * BackupService
  *
- * Automated backups per school:
- * - MySQL database dumps
+ * Automated platform backups:
+ * - One MySQL dump containing the shared database and all school records
  * - File storage (uploads, documents)
  * - Configurable retention (auto-delete old backups)
  */
@@ -123,7 +123,7 @@ class BackupService
     }
 
     /**
-     * Backup all school databases.
+     * Create one shared database backup for all tenant schools.
      */
     public function backupAllDatabases(array $tenants): array
     {

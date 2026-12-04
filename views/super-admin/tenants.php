@@ -51,8 +51,8 @@ $maxActiveStudents = $enrollmentLeaders !== []
     ? max(array_column($enrollmentLeaders, 'active_students'))
     : 1;
 $totalSchools = (int)($summary['total'] ?? 0);
-$connectedDatabases = (int)($summary['connected_databases'] ?? 0);
-$connectionRate = $totalSchools > 0 ? (int)round($connectedDatabases / $totalSchools * 100) : 0;
+$schoolsWithData = (int)($summary['schools_with_data'] ?? 0);
+$dataAvailabilityRate = $totalSchools > 0 ? (int)round($schoolsWithData / $totalSchools * 100) : 0;
 $feesBilled = (float)($summary['fees_billed'] ?? 0);
 $feesCollected = (float)($summary['fees_collected'] ?? 0);
 $feesOutstanding = (float)($summary['fees_outstanding'] ?? 0);
@@ -459,12 +459,12 @@ $collectionBarWidth = $collectionRate !== null ? min(100, max(0, $collectionRate
             <article class="analytics-card">
                 <header class="analytics-card-heading">
                     <div><h2>Shared database health</h2><p>Tenant report availability at page load</p></div>
-                    <span class="analytics-tag"><?= $totalSchools > 0 ? $connectionRate . '%' : '—' ?> available</span>
+                    <span class="analytics-tag"><?= $totalSchools > 0 ? $dataAvailabilityRate . '%' : '—' ?> available</span>
                 </header>
-                <div class="analytics-track analytics-track--blue" role="progressbar" aria-label="Tenants with available reports" aria-valuemin="0" aria-valuemax="<?= max(1, $totalSchools) ?>" aria-valuenow="<?= $connectedDatabases ?>"><span style="width:<?= $connectionRate ?>%"></span></div>
+                <div class="analytics-track analytics-track--blue" role="progressbar" aria-label="Tenants with available reports" aria-valuemin="0" aria-valuemax="<?= max(1, $totalSchools) ?>" aria-valuenow="<?= $schoolsWithData ?>"><span style="width:<?= $dataAvailabilityRate ?>%"></span></div>
                 <div class="analytics-legend">
-                    <span><strong><?= number_format($connectedDatabases) ?></strong> available</span>
-                    <span><strong><?= number_format(max(0, $totalSchools - $connectedDatabases)) ?></strong> unavailable</span>
+                    <span><strong><?= number_format($schoolsWithData) ?></strong> available</span>
+                    <span><strong><?= number_format(max(0, $totalSchools - $schoolsWithData)) ?></strong> unavailable</span>
                     <span><strong><?= number_format((int)($summary['student_reports'] ?? 0)) ?></strong> reporting enrollment</span>
                 </div>
             </article>

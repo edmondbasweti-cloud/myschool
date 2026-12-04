@@ -19,6 +19,16 @@ final class SchoolRegistrationFormTest extends TestCase
         self::assertMatchesRegularExpression('/<input type="tel" name="contact_phone" required maxlength="30"/', $html);
     }
 
+    public function testPublicCopyDescribesSharedDatabaseAndTenantIsolation(): void
+    {
+        $html = $this->renderForm();
+
+        self::assertStringContainsString('shared platform database', strtolower($html));
+        self::assertStringContainsString('unique tenant id', strtolower($html));
+        self::assertStringNotContainsString('dedicated database per school', strtolower($html));
+        self::assertStringNotContainsString('each school gets its own database', strtolower($html));
+    }
+
     private function renderForm(): string
     {
         $title = 'Register Your School';

@@ -45,6 +45,11 @@ class Database
         return $this->config['database'] ?? '';
     }
 
+    public function useSharedConnection(PDO $pdo): void
+    {
+        $this->pdo = $pdo;
+    }
+
     // ----------------------------------------------------------------
     // Connection
     // ----------------------------------------------------------------

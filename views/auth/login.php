@@ -171,7 +171,7 @@ $content = <<<HTML
                     <a href="{$register_school_action}" style="font-size: 0.85rem; color: #087A48; font-weight: 600;">Register your school</a>
                 </div>
                 <div style="text-align: center; margin-top: 0.5rem; padding: 0.65rem; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 0.5rem;">
-                    <p style="margin:0; font-size:0.85rem; color:#087A48; font-weight:700;">Platform Super Admin? Sign in here with your platform administrator account.</p>
+                    <p style="margin:0; font-size:0.85rem; color:#087A48; font-weight:700;">One sign-in for everyone. Enter your school or platform credentials and you will be sent to the right dashboard.</p>
                 </div>
                 <!-- Submit Button -->
                 <button 

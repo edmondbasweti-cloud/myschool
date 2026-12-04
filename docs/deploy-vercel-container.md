@@ -22,6 +22,14 @@ control:
 
 After adding or changing variables, create a new production deployment.
 
+## Multi-tenant data model
+
+All schools use the same configured database. Provisioning creates a tenant
+record with a unique auto-incremented `tenant_id`, then seeds school-specific
+records using that ID. It does not create a database per school. Tenant-scoped
+storage directories and school configuration files remain separate from the
+shared database.
+
 ## Persistent storage requirement
 
 Sessions are stored in the shared application database in production so they

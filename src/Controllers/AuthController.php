@@ -114,7 +114,11 @@ class AuthController extends Controller
      */
     public function login(): void
     {
-        $validator = new LoginValidator($_POST);
+        $loginInput = $_POST;
+        if (!isset($loginInput['identifier']) && isset($loginInput['email'])) {
+            $loginInput['identifier'] = $loginInput['email'];
+        }
+        $validator = new LoginValidator($loginInput);
         
         if (!$validator->validate()) {
             $this->session->flash('error', implode(', ', $validator->getErrors()));
@@ -322,8 +326,7 @@ class AuthController extends Controller
 
     private function authenticateSuperAdmin(string $email, string $password): bool
     {
-        return (new \E2060\Services\TenantProvisioningService())
-            ->verifySuperAdmin($email, $password);
+        return $this->tenantManager->verifyPlatformAdminCredentials($email, $password);
     }
 
     private function recordPlatformLogin(
@@ -333,6 +336,7 @@ class AuthController extends Controller
         ?string $details = null
     ): void {
         try {
+            $this->platformSecurity->useSharedConnection($this->tenantManager->databaseConnection());
             $this->platformSecurity->recordLogin($isSuperAdmin, $succeeded, $identifier, $details);
         } catch (\Throwable $exception) {
             error_log('Unable to record platform login event: ' . $exception->getMessage());
@@ -342,6 +346,7 @@ class AuthController extends Controller
     private function recordCentralLoginFailure(string $identifier, string $details): void
     {
         try {
+            $this->platformSecurity->useSharedConnection($this->tenantManager->databaseConnection());
             $this->platformSecurity->recordCentralLoginFailure($identifier, $details);
         } catch (\Throwable $exception) {
             error_log('Unable to record central-host login event: ' . $exception->getMessage());

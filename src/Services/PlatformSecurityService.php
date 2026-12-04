@@ -14,6 +14,11 @@ final class PlatformSecurityService
 
     private ?PDO $registryPdo = null;
 
+    public function useSharedConnection(PDO $pdo): void
+    {
+        $this->registryPdo = $pdo;
+    }
+
     public function recordLogin(
         bool $isSuperAdmin,
         bool $succeeded,

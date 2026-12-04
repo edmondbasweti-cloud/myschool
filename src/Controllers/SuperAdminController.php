@@ -237,7 +237,7 @@ class SuperAdminController extends Controller
         $feesBilled      = 0.0;
         $feesCollected   = 0.0;
         $feesOutstanding = 0.0;
-        $connectedDbs    = 0;
+        $schoolsWithData = 0;
         $planMix         = [];
         $enrollmentLeaders = [];
         $recentSchools   = [];
@@ -250,7 +250,7 @@ class SuperAdminController extends Controller
             if (in_array($planCode, ['trial', 'free_trial'], true)) $trialSchools++;
             $planMix[$planCode] = ($planMix[$planCode] ?? 0) + 1;
             $metrics = $schoolOverviews[(int)$tenant['id']];
-            if ($metrics['connection_available']) $connectedDbs++;
+            if ($metrics['connection_available']) $schoolsWithData++;
             if ($metrics['students_available']) {
                 $activeStudents += (int)$metrics['students_active'];
                 $totalStudents  += (int)$metrics['students_total'];
@@ -296,7 +296,7 @@ class SuperAdminController extends Controller
             'feesBilled'       => $feesBilled,
             'feesCollected'    => $feesCollected,
             'feesOutstanding'  => $feesOutstanding,
-            'connectedDbs'     => $connectedDbs,
+            'schoolsWithData'  => $schoolsWithData,
             'planMix'          => $planMix,
             'enrollmentLeaders' => array_slice($enrollmentLeaders, 0, 6),
             'feeLeaders'       => array_slice($feeLeaders, 0, 5),
@@ -324,7 +324,7 @@ class SuperAdminController extends Controller
         $tenants = $this->tenantManager->allTenants();
         $studentReports = 0;
         $financeReports = 0;
-        $connectedDatabases = 0;
+        $schoolsWithData = 0;
         $activeStudents = 0;
         $feesBilled = 0.0;
         $feesCollected = 0.0;
@@ -334,7 +334,7 @@ class SuperAdminController extends Controller
             $tenant['school_metrics'] = $this->analytics->getSchoolOverview($tenant);
             $metrics = $tenant['school_metrics'];
             if ($metrics['connection_available']) {
-                $connectedDatabases++;
+                $schoolsWithData++;
             }
             if ($metrics['students_available']) {
                 $studentReports++;
@@ -357,7 +357,7 @@ class SuperAdminController extends Controller
                 $tenants,
                 static fn(array $tenant): bool => in_array(strtolower((string)($tenant['plan'] ?? '')), ['trial', 'free_trial'], true)
             )),
-            'connected_databases' => $connectedDatabases,
+            'schools_with_data' => $schoolsWithData,
             'active_students' => $activeStudents,
             'student_reports' => $studentReports,
             'fees_billed' => $feesBilled,
@@ -865,7 +865,7 @@ class SuperAdminController extends Controller
                 'rejected',
                 (string)$this->session->get('super_admin_email')
             );
-            $this->session->flash('success', 'Registration rejected. No school account or database was created.');
+            $this->session->flash('success', 'Registration rejected. No school tenant or administrator account was created.');
         } catch (Throwable $e) {
             $this->registrations->finish((int)$id, 'pending', (string)$this->session->get('super_admin_email'));
             $this->session->flash('error', 'Registration could not be rejected: ' . $e->getMessage());
@@ -920,7 +920,7 @@ class SuperAdminController extends Controller
         );
         $this->session->flash(
             'success',
-            'The school was permanently removed from the platform registry. Its school database and stored files were preserved; linked billing and analytics records were deleted.'
+            'The school was removed from the platform registry. School records use the shared database; stored files were preserved, while linked billing and analytics records were deleted.'
         );
         $this->redirect('/super-admin/tenants');
     }

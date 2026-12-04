@@ -7,7 +7,7 @@ $planLabel = static function(string $code): string {
     return $map[strtolower($code)] ?? ucwords(str_replace(['_','-'],' ',$code));
 };
 $collectionRate = $feesBilled > 0 ? (int)round($feesCollected / $feesBilled * 100) : null;
-$dbRate = $totalSchools > 0 ? (int)round($connectedDbs / $totalSchools * 100) : 0;
+$dataAvailabilityRate = $totalSchools > 0 ? (int)round($schoolsWithData / $totalSchools * 100) : 0;
 $maxPlan = $planMix ? max($planMix) : 1;
 $maxEnroll = $enrollmentLeaders ? max(array_column($enrollmentLeaders,'students')) : 1;
 $maxFee = $feeLeaders ? max(array_column($feeLeaders,'collected')) : 1;
@@ -141,10 +141,10 @@ td{border-top:1px solid #edf1ee;font-size:11px;padding:11px 12px;vertical-align:
         <div class="kpi-sub"><?= $totalSchools > 0 ? $pct($trialSchools, $totalSchools) : 0 ?>% of all schools</div>
     </div>
     <div class="kpi">
-        <span class="kpi-badge">DB</span>
-        <div class="kpi-label">Connected databases</div>
-        <div class="kpi-value"><?= number_format($connectedDbs) ?></div>
-        <div class="kpi-sub"><?= $dbRate ?>% connectivity rate</div>
+        <span class="kpi-badge">DATA</span>
+        <div class="kpi-label">Schools with available data</div>
+        <div class="kpi-value"><?= number_format($schoolsWithData) ?></div>
+        <div class="kpi-sub"><?= $dataAvailabilityRate ?>% availability across schools</div>
     </div>
     <div class="kpi">
         <span class="kpi-badge">STUDENTS</span>
@@ -197,20 +197,20 @@ td{border-top:1px solid #edf1ee;font-size:11px;padding:11px 12px;vertical-align:
     <!-- Database health -->
     <div class="card">
         <div class="card-head">
-            <div><h2>Database health</h2><p>Live connection status at page load</p></div>
-            <span class="card-tag"><?= $dbRate ?>% connected</span>
+            <div><h2>School data availability</h2><p>Tenant-scoped records available at page load</p></div>
+            <span class="card-tag"><?= $dataAvailabilityRate ?>% available</span>
         </div>
         <div class="card-body">
-            <div class="bar-track bar-blue"><span style="width:<?= $dbRate ?>%"></span></div>
+            <div class="bar-track bar-blue"><span style="width:<?= $dataAvailabilityRate ?>%"></span></div>
             <div class="legend">
-                <span><strong><?= number_format($connectedDbs) ?></strong> connected</span>
-                <span><strong><?= number_format(max(0,$totalSchools-$connectedDbs)) ?></strong> unavailable</span>
+                <span><strong><?= number_format($schoolsWithData) ?></strong> available</span>
+                <span><strong><?= number_format(max(0,$totalSchools-$schoolsWithData)) ?></strong> unavailable</span>
                 <span><strong><?= number_format($totalSchools) ?></strong> total</span>
             </div>
             <div class="val-row">
                 <div class="val-box"><span>Total schools</span><strong><?= number_format($totalSchools) ?></strong></div>
-                <div class="val-box"><span>Connected</span><strong><?= number_format($connectedDbs) ?></strong></div>
-                <div class="val-box"><span>Unavailable</span><strong><?= number_format(max(0,$totalSchools-$connectedDbs)) ?></strong></div>
+                <div class="val-box"><span>Available</span><strong><?= number_format($schoolsWithData) ?></strong></div>
+                <div class="val-box"><span>Unavailable</span><strong><?= number_format(max(0,$totalSchools-$schoolsWithData)) ?></strong></div>
             </div>
         </div>
     </div>

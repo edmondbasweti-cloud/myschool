@@ -69,6 +69,26 @@ final class RateLimitMiddlewareTest extends TestCase
         self::assertFalse($method->invoke($application, 'GET', '/dashboard'));
     }
 
+    public function testUnifiedLoginUrlsShareTheSameStrictRateLimitBucket(): void
+    {
+        $identifierMethod = new ReflectionMethod(RateLimitMiddleware::class, 'getIdentifier');
+        $identifierMethod->setAccessible(true);
+        $limitMethod = new ReflectionMethod(RateLimitMiddleware::class, 'getLimit');
+        $limitMethod->setAccessible(true);
+        $windowMethod = new ReflectionMethod(RateLimitMiddleware::class, 'getWindow');
+        $windowMethod->setAccessible(true);
+
+        $identifier = null;
+        foreach (['/login', '/super-admin/login', '/myschool/login', '/myschool/super-admin/login'] as $path) {
+            $_SERVER['REQUEST_URI'] = $path;
+            $currentIdentifier = $identifierMethod->invoke($this->middleware);
+            $identifier ??= $currentIdentifier;
+            self::assertSame($identifier, $currentIdentifier);
+            self::assertSame(10, $limitMethod->invoke($this->middleware));
+            self::assertSame(900, $windowMethod->invoke($this->middleware));
+        }
+    }
+
     private function assertGroupLimit(array $paths, int $limit): void
     {
         $identifierMethod = new ReflectionMethod(RateLimitMiddleware::class, 'getIdentifier');
