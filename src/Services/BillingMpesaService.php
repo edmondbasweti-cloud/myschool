@@ -17,12 +17,10 @@ use RuntimeException;
  */
 final class BillingMpesaService
 {
-    private PDO $pdo;
+    private ?PDO $pdo = null;
 
     public function __construct(private BillingService $billing)
-    {
-        $this->pdo = $this->registry();
-    }
+    {}
 
     // ----------------------------------------------------------------
     // Settings
@@ -70,7 +68,7 @@ final class BillingMpesaService
             $callbackSecret = bin2hex(random_bytes(24));
         }
 
-        $this->pdo->prepare(
+        $this->connection()->prepare(
             "INSERT INTO billing_mpesa_settings
                 (id, consumer_key, consumer_secret, passkey, shortcode, environment, enabled, callback_secret)
              VALUES (1, ?, ?, ?, ?, ?, ?, ?)
@@ -132,7 +130,7 @@ final class BillingMpesaService
         }
 
         $checkoutId = (string)$data['CheckoutRequestID'];
-        $this->pdo->prepare(
+        $this->connection()->prepare(
             "INSERT INTO billing_mpesa_transactions
                 (tenant_id, invoice_id, checkout_request_id, merchant_request_id, phone, amount_cents, status)
              VALUES (?, ?, ?, ?, ?, ?, 'Pending')"
@@ -153,7 +151,7 @@ final class BillingMpesaService
      */
     public function queryStatus(string $checkoutId, int $tenantId): array
     {
-        $stmt = $this->pdo->prepare(
+        $stmt = $this->connection()->prepare(
             "SELECT status, mpesa_receipt, paid_amount_cents, result_desc
              FROM billing_mpesa_transactions
              WHERE checkout_request_id = ? AND tenant_id = ?"
@@ -188,7 +186,7 @@ final class BillingMpesaService
         $resultCode = (int)($body['ResultCode'] ?? -1);
         $resultDesc = (string)($body['ResultDesc'] ?? '');
 
-        $stmt = $this->pdo->prepare(
+        $stmt = $this->connection()->prepare(
             "SELECT * FROM billing_mpesa_transactions WHERE checkout_request_id = ? AND status = 'Pending'"
         );
         $stmt->execute([$checkoutId]);
@@ -196,7 +194,7 @@ final class BillingMpesaService
         if (!$tx) return false;
 
         if ($resultCode !== 0) {
-            $this->pdo->prepare(
+            $this->connection()->prepare(
                 "UPDATE billing_mpesa_transactions SET status='Failed', result_desc=?, updated_at=NOW() WHERE id=?"
             )->execute([$resultDesc, $tx['id']]);
             return true;
@@ -214,13 +212,13 @@ final class BillingMpesaService
         if ($receipt === '' || $paidCents <= 0) return false;
 
         // Idempotency
-        $dup = $this->pdo->prepare(
+        $dup = $this->connection()->prepare(
             "SELECT id FROM billing_mpesa_transactions WHERE mpesa_receipt = ? AND status = 'Completed'"
         );
         $dup->execute([$receipt]);
         if ($dup->fetch()) return true;
 
-        $this->pdo->prepare(
+        $this->connection()->prepare(
             "UPDATE billing_mpesa_transactions
              SET status='Completed', mpesa_receipt=?, paid_amount_cents=?, result_desc=?, updated_at=NOW()
              WHERE id=?"
@@ -282,7 +280,7 @@ final class BillingMpesaService
     private function accessToken(array $settings): string
     {
         $cacheKey = 'billing_mpesa_token_' . md5($settings['consumer_key']);
-        $stmt = $this->pdo->prepare(
+        $stmt = $this->connection()->prepare(
             "SELECT token FROM billing_mpesa_token_cache WHERE cache_key=? AND expires_at > NOW()"
         );
         $stmt->execute([$cacheKey]);
@@ -303,7 +301,7 @@ final class BillingMpesaService
         $expiresIn = max(60, (int)($data['expires_in'] ?? 3600)) - 30;
         // Best-effort cache (table may not exist yet in older installs)
         try {
-            $this->pdo->prepare(
+            $this->connection()->prepare(
                 "INSERT INTO billing_mpesa_token_cache (cache_key, token, expires_at)
                  VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ? SECOND))
                  ON DUPLICATE KEY UPDATE token=VALUES(token), expires_at=VALUES(expires_at)"
@@ -327,7 +325,7 @@ final class BillingMpesaService
     private function findSettings(): ?array
     {
         try {
-            $stmt = $this->pdo->query(
+            $stmt = $this->connection()->query(
                 "SELECT * FROM billing_mpesa_settings WHERE id=1 LIMIT 1"
             );
             return $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
@@ -422,6 +420,15 @@ final class BillingMpesaService
                 PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             ])
         );
+    }
+
+    private function connection(): PDO
+    {
+        if ($this->pdo === null) {
+            $this->pdo = $this->registry();
+        }
+
+        return $this->pdo;
     }
 
     private function str(array $input, string $key): string

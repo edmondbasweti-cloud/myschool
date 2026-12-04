@@ -40,9 +40,9 @@ class SchoolRegistrationService
         return (int)$pdo->lastInsertId();
     }
 
-    public function pending(): array
+    public function pending(?PDO $pdo = null): array
     {
-        $stmt = $this->registry()->query(
+        $stmt = ($pdo ?? $this->registry())->query(
             "SELECT * FROM school_registration_requests
              WHERE status = 'pending'
              ORDER BY created_at ASC, id ASC"

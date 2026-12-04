@@ -46,18 +46,33 @@ class Session
         ini_set('session.gc_maxlifetime', (string)($this->config['lifetime'] * 60));
         session_name('EBAS_SESS');
 
-        // Use tenant-specific path if provided, otherwise fall back to default
-        if (!empty($this->config['save_path'])) {
-            $sessionPath = $this->config['save_path'];
+        $driver = $this->config['driver'] ?? 'file';
+        if (!in_array($driver, ['database', 'file'], true)) {
+            throw new \RuntimeException('Unsupported session driver.');
+        }
+
+        if ($driver === 'database') {
+            $handler = $this->config['handler'] ?? null;
+            if (!$handler instanceof \SessionHandlerInterface) {
+                throw new \RuntimeException('Database session driver requires a session handler.');
+            }
+            if (!session_set_save_handler($handler, true)) {
+                throw new \RuntimeException('Unable to register the database session handler.');
+            }
         } else {
-            $sessionPath = BASE_PATH . '/storage/sessions/_default';
-        }
+            // Use tenant-specific path if provided, otherwise fall back to default.
+            if (!empty($this->config['save_path'])) {
+                $sessionPath = $this->config['save_path'];
+            } else {
+                $sessionPath = BASE_PATH . '/storage/sessions/_default';
+            }
 
-        if (!is_dir($sessionPath)) {
-            mkdir($sessionPath, 0755, true);
-        }
+            if (!is_dir($sessionPath)) {
+                mkdir($sessionPath, 0755, true);
+            }
 
-        session_save_path($sessionPath);
+            session_save_path($sessionPath);
+        }
         session_start();
 
         $this->started = true;

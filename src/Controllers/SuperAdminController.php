@@ -226,7 +226,9 @@ class SuperAdminController extends Controller
     public function dashboard(): string
     {
         $this->requireSuperAdmin();
+        $database        = $this->tenantManager->databaseConnection();
         $tenants         = $this->tenantManager->allTenants();
+        $schoolOverviews = $this->analytics->getAllSchoolsOverview($tenants, $database);
         $totalSchools    = count($tenants);
         $activeSchools   = 0;
         $trialSchools    = 0;
@@ -247,7 +249,7 @@ class SuperAdminController extends Controller
             $planCode = strtolower(trim((string)($tenant['plan'] ?? 'free_trial')));
             if (in_array($planCode, ['trial', 'free_trial'], true)) $trialSchools++;
             $planMix[$planCode] = ($planMix[$planCode] ?? 0) + 1;
-            $metrics = $this->analytics->getSchoolOverview($tenant);
+            $metrics = $schoolOverviews[(int)$tenant['id']];
             if ($metrics['connection_available']) $connectedDbs++;
             if ($metrics['students_available']) {
                 $activeStudents += (int)$metrics['students_active'];
@@ -276,9 +278,9 @@ class SuperAdminController extends Controller
         usort($collectionRates, static fn($a, $b) => $b['rate'] <=> $a['rate']);
         usort($recentSchools, static fn($a, $b) => strcmp((string)$b['created_at'], (string)$a['created_at']));
 
-        $billingSummary = $this->billing->getBillingSummary();
-        $usageData      = $this->analytics->getAllTenantsUsage();
-        $pendingRegs    = count($this->registrations->pending());
+        $billingSummary = $this->billing->getBillingSummary($database);
+        $usageData      = $this->analytics->getAllTenantsUsage($database);
+        $pendingRegs    = count($this->registrations->pending($database));
         $totalRequests  = array_sum(array_column($usageData, 'total_requests'));
         $totalStorageMb = array_sum(array_column($usageData, 'storage_mb'));
         $topByRequests  = array_slice($usageData, 0, 5);

@@ -657,9 +657,9 @@ class BillingService
     // Reporting
     // ----------------------------------------------------------------
 
-    public function getBillingSummary(): array
+    public function getBillingSummary(?PDO $pdo = null): array
     {
-        $pdo = $this->registry();
+        $pdo = $pdo ?? $this->registry();
         $payments = $pdo->query("
             SELECT
                 COUNT(*) AS total_payments,

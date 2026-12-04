@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 namespace E2060\Services;
 
-use E2060\Core\DatabaseConnectionOptions;
 use E2060\Core\TenantManager;
 use PDO;
 use PDOException;
@@ -20,7 +19,8 @@ use RuntimeException;
  */
 class TenantAnalyticsService
 {
-    private ?PDO $registryPdo = null;
+    public function __construct(private TenantManager $tenantManager)
+    {}
 
     // ----------------------------------------------------------------
     // Track Usage
@@ -179,9 +179,9 @@ class TenantAnalyticsService
     /**
      * Get all tenants' usage (super-admin dashboard).
      */
-    public function getAllTenantsUsage(): array
+    public function getAllTenantsUsage(?PDO $pdo = null): array
     {
-        $pdo  = $this->registry();
+        $pdo = $pdo ?? $this->registry();
         $stmt = $pdo->query("
             SELECT 
                 t.id,
@@ -226,27 +226,147 @@ class TenantAnalyticsService
     }
 
     /**
-     * Collect enrollment and finance totals from a tenant database.
+     * Collect enrollment and finance totals for all schools in the shared database.
+     */
+    public function getAllSchoolsOverview(array $tenants, ?PDO $pdo = null): array
+    {
+        $overviews = [];
+        foreach ($tenants as $tenant) {
+            $tenantId = (int)($tenant['id'] ?? 0);
+            if ($tenantId > 0) {
+                $overviews[$tenantId] = $this->emptySchoolOverview();
+            }
+        }
+        if ($overviews === []) {
+            return [];
+        }
+
+        try {
+            $pdo = $pdo ?? $this->mainDb();
+        } catch (PDOException $exception) {
+            error_log('School overview DB connection failed: ' . $exception->getMessage());
+            return $overviews;
+        }
+
+        foreach ($overviews as &$overview) {
+            $overview['connection_available'] = true;
+        }
+        unset($overview);
+
+        try {
+            $studentsByTenant = $pdo->query("
+                SELECT tenant_id,
+                       COUNT(*) AS students_total,
+                       COALESCE(SUM(is_active = 1), 0) AS students_active,
+                       COALESCE(SUM(gender = 'Male'), 0) AS gender_male,
+                       COALESCE(SUM(gender = 'Female'), 0) AS gender_female,
+                       COALESCE(SUM(gender = 'Other'), 0) AS gender_other,
+                       COALESCE(SUM(gender IS NULL OR gender NOT IN ('Male','Female','Other')), 0) AS gender_unspecified
+                FROM students
+                WHERE deleted_at IS NULL
+                GROUP BY tenant_id
+            ")->fetchAll(PDO::FETCH_ASSOC);
+
+            foreach ($overviews as &$overview) {
+                $overview['students_available'] = true;
+                foreach ([
+                    'students_total',
+                    'students_active',
+                    'gender_male',
+                    'gender_female',
+                    'gender_other',
+                    'gender_unspecified',
+                ] as $key) {
+                    $overview[$key] = 0;
+                }
+            }
+            unset($overview);
+
+            foreach ($studentsByTenant as $row) {
+                $tenantId = (int)$row['tenant_id'];
+                if (!isset($overviews[$tenantId])) {
+                    continue;
+                }
+                foreach ([
+                    'students_total',
+                    'students_active',
+                    'gender_male',
+                    'gender_female',
+                    'gender_other',
+                    'gender_unspecified',
+                ] as $key) {
+                    $overviews[$tenantId][$key] = (int)$row[$key];
+                }
+            }
+        } catch (PDOException $exception) {
+            error_log('School enrollment metrics unavailable: ' . $exception->getMessage());
+        }
+
+        try {
+            $invoicesByTenant = $pdo->query("
+                SELECT tenant_id,
+                       COUNT(*) AS invoices_total,
+                       COALESCE(SUM(status = 'Paid'), 0) AS invoices_paid,
+                       COALESCE(SUM(total_amount), 0) AS fees_billed,
+                       COALESCE(SUM(CASE WHEN status NOT IN ('Paid','Waived','Cancelled') THEN balance ELSE 0 END), 0) AS fees_outstanding
+                FROM invoices
+                WHERE status <> 'Cancelled'
+                GROUP BY tenant_id
+            ")->fetchAll(PDO::FETCH_ASSOC);
+
+            $paymentsByTenant = $pdo->query("
+                SELECT p.tenant_id,
+                       COUNT(*) AS payments_approved,
+                       COALESCE(SUM(p.amount), 0) AS fees_collected
+                FROM payments p
+                LEFT JOIN finance_payment_reviews r ON r.payment_id = p.id
+                WHERE COALESCE(r.status, 'Approved') = 'Approved'
+                GROUP BY p.tenant_id
+            ")->fetchAll(PDO::FETCH_ASSOC);
+
+            foreach ($overviews as &$overview) {
+                $overview['finance_available'] = true;
+                $overview['invoices_total'] = 0;
+                $overview['invoices_paid'] = 0;
+                $overview['fees_billed'] = 0.0;
+                $overview['fees_collected'] = 0.0;
+                $overview['fees_outstanding'] = 0.0;
+                $overview['payments_approved'] = 0;
+            }
+            unset($overview);
+
+            foreach ($invoicesByTenant as $row) {
+                $tenantId = (int)$row['tenant_id'];
+                if (!isset($overviews[$tenantId])) {
+                    continue;
+                }
+                $overviews[$tenantId]['invoices_total'] = (int)$row['invoices_total'];
+                $overviews[$tenantId]['invoices_paid'] = (int)$row['invoices_paid'];
+                $overviews[$tenantId]['fees_billed'] = (float)$row['fees_billed'];
+                $overviews[$tenantId]['fees_outstanding'] = (float)$row['fees_outstanding'];
+            }
+
+            foreach ($paymentsByTenant as $row) {
+                $tenantId = (int)$row['tenant_id'];
+                if (!isset($overviews[$tenantId])) {
+                    continue;
+                }
+                $overviews[$tenantId]['payments_approved'] = (int)$row['payments_approved'];
+                $overviews[$tenantId]['fees_collected'] = (float)$row['fees_collected'];
+            }
+        } catch (PDOException $exception) {
+            error_log('School finance metrics unavailable: ' . $exception->getMessage());
+        }
+
+        return $overviews;
+    }
+
+    /**
+     * Collect enrollment and finance totals from one school.
      */
     public function getSchoolOverview(array $tenant): array
     {
-        $overview = [
-            'connection_available' => false,
-            'students_available'   => false,
-            'finance_available'    => false,
-            'students_total'       => null,
-            'students_active'      => null,
-            'gender_male'          => null,
-            'gender_female'        => null,
-            'gender_other'         => null,
-            'gender_unspecified'   => null,
-            'fees_billed'          => null,
-            'fees_collected'       => null,
-            'fees_outstanding'     => null,
-            'invoices_total'       => null,
-            'invoices_paid'        => null,
-            'payments_approved'    => null,
-        ];
+        $overview = $this->emptySchoolOverview();
 
         $tenantId = (int)($tenant['id'] ?? 0);
         if ($tenantId === 0) {
@@ -362,47 +482,32 @@ class TenantAnalyticsService
 
     private function mainDb(): PDO
     {
-        static $pdo = null;
-        if ($pdo !== null) return $pdo;
-        $host = $_ENV['DB_HOST'] ?? 'localhost';
-        $pdo = new PDO(
-            sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4',
-                $host,
-                (int)($_ENV['DB_PORT'] ?? 3306),
-                $_ENV['DB_DATABASE'] ?? ''
-            ),
-            $_ENV['DB_USERNAME'] ?? 'root',
-            $_ENV['DB_PASSWORD'] ?? '',
-            DatabaseConnectionOptions::forHost($host, [
-                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-            ])
-        );
-        return $pdo;
+        return $this->tenantManager->databaseConnection();
     }
 
     private function registry(): PDO
     {
-        if ($this->registryPdo !== null) {
-            return $this->registryPdo;
-        }
+        return $this->tenantManager->databaseConnection();
+    }
 
-        $host   = $_ENV['DB_HOST'] ?? 'localhost';
-        $port   = (int)($_ENV['DB_PORT'] ?? 3306);
-        $dbName = $_ENV['DB_DATABASE'] ?? 'e2060_school';
-        $user   = $_ENV['DB_USERNAME'] ?? 'root';
-        $pass   = $_ENV['DB_PASSWORD'] ?? '';
-
-        $this->registryPdo = new PDO(
-            "mysql:host={$host};port={$port};dbname={$dbName};charset=utf8mb4",
-            $user,
-            $pass,
-            DatabaseConnectionOptions::forHost($host, [
-                PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
-                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-            ])
-        );
-
-        return $this->registryPdo;
+    private function emptySchoolOverview(): array
+    {
+        return [
+            'connection_available' => false,
+            'students_available'   => false,
+            'finance_available'    => false,
+            'students_total'       => null,
+            'students_active'      => null,
+            'gender_male'          => null,
+            'gender_female'        => null,
+            'gender_other'         => null,
+            'gender_unspecified'   => null,
+            'fees_billed'          => null,
+            'fees_collected'       => null,
+            'fees_outstanding'     => null,
+            'invoices_total'       => null,
+            'invoices_paid'        => null,
+            'payments_approved'    => null,
+        ];
     }
 }

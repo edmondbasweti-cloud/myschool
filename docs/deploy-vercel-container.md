@@ -17,20 +17,21 @@ control:
 - `DB_CONNECTION=mysql`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`,
   `DB_PASSWORD`, `DB_CHARSET=utf8mb4`, `DB_COLLATION=utf8mb4_unicode_ci`
 - The required session settings (`SESSION_SECURE`, `SESSION_HTTPONLY`,
-  `SESSION_SAMESITE`, and `SESSION_LIFETIME`)
+  `SESSION_SAMESITE`, and `SESSION_LIFETIME`). Production sessions default to
+  the shared database; `SESSION_DRIVER=database` can also be set explicitly.
 
 After adding or changing variables, create a new production deployment.
 
 ## Persistent storage requirement
 
-This application stores sessions, uploads, tenant configuration, rate-limit
-state, logs, and backups in local directories. Vercel function/container
-instances do not provide durable shared local storage. Do not treat these
-directories as persistent across instances or deployments. Before using this
-deployment for real school operations, move sessions and rate limiting to a
-shared service, and move uploaded files and tenant configuration to durable
-shared storage (for example, an S3-compatible object store), updating the
-application paths and access logic accordingly.
+Sessions are stored in the shared application database in production so they
+survive requests reaching different Vercel instances. The database account must
+be allowed to create the `app_sessions` table on first use. Rate-limit state,
+uploads, tenant configuration, logs, and backups still use local directories;
+Vercel instances do not provide durable shared storage for those files. Move
+rate limits to a shared service and move uploads/configuration to durable shared
+storage (for example, an S3-compatible object store) before relying on those
+features across instances or deployments.
 
 ## Deployment verification
 

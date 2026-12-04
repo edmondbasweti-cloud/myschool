@@ -126,6 +126,11 @@ final class TenantManager
             ->fetchAll(PDO::FETCH_ASSOC);
     }
 
+    public function databaseConnection(): PDO
+    {
+        return $this->registry();
+    }
+
     public function createTenant(array $data): int
     {
         $pdo  = $this->registry();

@@ -33,7 +33,7 @@ $manager = new TenantManager([
     'password' => $_ENV['DB_PASSWORD'] ?? '',
 ]);
 
-$analytics = new TenantAnalyticsService();
+$analytics = new TenantAnalyticsService($manager);
 $tenants   = $manager->allTenants();
 
 foreach ($tenants as $tenant) {

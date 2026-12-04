@@ -39,6 +39,16 @@ class ProductionEnvironmentValidatorTest extends TestCase
         ProductionEnvironmentValidator::validate($environment);
     }
 
+    public function testRejectsUnsupportedProductionSessionDriver(): void
+    {
+        $environment = $this->validProductionEnvironment();
+        $environment['SESSION_DRIVER'] = 'local-filesystem';
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('SESSION_DRIVER must be database or file');
+        ProductionEnvironmentValidator::validate($environment);
+    }
+
     public function testDoesNotApplyProductionRequirementsToDevelopment(): void
     {
         self::assertNull(ProductionEnvironmentValidator::validate(['APP_ENV' => 'development']));

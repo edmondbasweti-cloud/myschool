@@ -34,6 +34,10 @@ final class ProductionEnvironmentValidator
         if (!in_array(strtolower((string)($environment['SESSION_SAMESITE'] ?? '')), ['lax', 'strict'], true)) {
             $errors[] = 'SESSION_SAMESITE must be Lax or Strict';
         }
+        $sessionDriver = strtolower(trim((string)($environment['SESSION_DRIVER'] ?? 'database')));
+        if (!in_array($sessionDriver, ['database', 'file'], true)) {
+            $errors[] = 'SESSION_DRIVER must be database or file';
+        }
 
         $appKey = trim((string)($environment['APP_KEY'] ?? ''));
         if (strlen($appKey) < 32

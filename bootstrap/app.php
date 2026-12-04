@@ -12,6 +12,7 @@ use E2060\Core\TenantManager;
 use E2060\Core\Cache;
 use E2060\Core\CacheStore;
 use E2060\Core\RedisCache;
+use E2060\Core\DatabaseSessionHandler;
 use E2060\Security\ProductionEnvironmentValidator;
 use E2060\Services\SchoolInformationService;
 use Dotenv\Dotenv;
@@ -108,6 +109,11 @@ $container->singleton(Config::class, function () {
             'secure'   => $_ENV['SESSION_SECURE'] === 'true',
             'httponly' => $_ENV['SESSION_HTTPONLY'] === 'true',
             'samesite' => $_ENV['SESSION_SAMESITE'],
+            'driver'   => strtolower((string)($_ENV['SESSION_DRIVER'] ?? (
+                in_array(strtolower((string)$_ENV['APP_ENV']), ['production', 'staging'], true)
+                    ? 'database'
+                    : 'file'
+            ))),
         ],
         'rate_limit' => [
             'login' => (int)$_ENV['RATE_LIMIT_LOGIN'],
@@ -149,12 +155,17 @@ $container->singleton(Session::class, function (Container $c) {
         : '_platform';
     $sessionPath = BASE_PATH . '/storage/sessions/' . $slug;
 
-    if (!is_dir($sessionPath)) {
-        mkdir($sessionPath, 0755, true);
-    }
-
     $sessionConfig = $config->get('session');
     $sessionConfig['save_path'] = $sessionPath;
+    if ($sessionConfig['driver'] === 'database') {
+        $sessionScope = strtolower(trim((string)($_SERVER['HTTP_HOST'] ?? 'default')));
+        $sessionConfig['handler'] = new DatabaseSessionHandler(
+            $tenantManager->databaseConnection(),
+            $sessionScope
+        );
+    } elseif (!is_dir($sessionPath)) {
+        mkdir($sessionPath, 0755, true);
+    }
 
     return new Session($sessionConfig);
 });
