@@ -79,17 +79,23 @@ class AccountController extends Controller
             $pdo->beginTransaction();
 
             if ($role === 'teacher') {
-                $teacher = $this->db->queryOne('SELECT id FROM teachers WHERE user_id=? AND deleted_at IS NULL', [(int)$user['id']]);
+                $teacher = $this->db->queryOne(
+                    'SELECT id FROM teachers WHERE user_id=? AND tenant_id=? AND deleted_at IS NULL',
+                    [(int)$user['id'], $this->tenantManager->tenantId()]
+                );
                 if (!$teacher) throw new \RuntimeException('Your teacher profile is not linked. Ask an administrator to connect it first.');
                 $this->db->execute('UPDATE teachers SET photo_path=? WHERE id=?', [$photoPath, (int)$teacher['id']]);
             } else {
                 // Store photo on the users table for all other roles
-                $this->db->execute('UPDATE users SET photo_path=?, updated_at=NOW() WHERE id=?', [$photoPath, (int)$user['id']]);
+                $this->db->execute(
+                    'UPDATE users SET photo_path=?, updated_at=NOW() WHERE id=? AND tenant_id=?',
+                    [$photoPath, (int)$user['id'], $this->tenantManager->tenantId()]
+                );
             }
 
             $this->db->execute(
-                'INSERT INTO audit_logs (user_id, action, description, metadata, ip_address, user_agent) VALUES (?, ?, ?, ?, ?, ?)',
-                [(int)$user['id'], 'account.photo_updated', 'User updated their profile photo.',
+                'INSERT INTO audit_logs (tenant_id, user_id, action, description, metadata, ip_address, user_agent) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                [$this->tenantManager->tenantId(), (int)$user['id'], 'account.photo_updated', 'User updated their profile photo.',
                  json_encode(['role' => $role]), $_SERVER['REMOTE_ADDR'] ?? null,
                  substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255)]
             );
@@ -190,9 +196,13 @@ class AccountController extends Controller
         $current = (string)($_POST['current_password'] ?? '');
         $new = (string)($_POST['new_password'] ?? '');
         $confirmation = (string)($_POST['new_password_confirmation'] ?? '');
+        $tenantId = $this->tenantManager->tenantId();
         $message = null;
 
-        $stored = $this->db->queryOne('SELECT password_hash FROM users WHERE id=? AND deleted_at IS NULL AND is_active=1', [(int)$user['id']]);
+        $stored = $this->db->queryOne(
+            'SELECT password_hash FROM users WHERE id=? AND tenant_id=? AND deleted_at IS NULL AND is_active=1',
+            [(int)$user['id'], $tenantId]
+        );
         if (!$stored || !password_verify($current, (string)$stored['password_hash'])) {
             $message = ['type' => 'error', 'text' => 'Your current password is incorrect.'];
         } elseif (mb_strlen($new) < 8 || mb_strlen($new) > 128) {
@@ -212,12 +222,16 @@ class AccountController extends Controller
         $pdo = $this->db->getConnection();
         try {
             $pdo->beginTransaction();
-            $this->db->execute('UPDATE users SET password_hash=?, must_change_password=0, updated_at=NOW() WHERE id=? AND deleted_at IS NULL AND is_active=1', [
-                password_hash($new, PASSWORD_ARGON2ID), (int)$user['id'],
-            ]);
+            $updatedUsers = $this->db->execute(
+                'UPDATE users SET password_hash=?, must_change_password=0, updated_at=NOW() WHERE id=? AND tenant_id=? AND deleted_at IS NULL AND is_active=1',
+                [password_hash($new, PASSWORD_ARGON2ID), (int)$user['id'], $tenantId]
+            );
+            if ($updatedUsers !== 1) {
+                throw new \RuntimeException('The password update did not affect the active account.');
+            }
             $this->db->execute(
-                'INSERT INTO audit_logs (user_id, action, description, metadata, ip_address, user_agent) VALUES (?, ?, ?, ?, ?, ?)',
-                [(int)$user['id'], 'account.password_changed', 'User changed their own password.', json_encode(['method' => 'self_service']), $_SERVER['REMOTE_ADDR'] ?? null, substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255)]
+                'INSERT INTO audit_logs (tenant_id, user_id, action, description, metadata, ip_address, user_agent) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                [$tenantId, (int)$user['id'], 'account.password_changed', 'User changed their own password.', json_encode(['method' => 'self_service']), $_SERVER['REMOTE_ADDR'] ?? null, substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255)]
             );
             $pdo->commit();
             $this->auth->completeRequiredPasswordChange();
