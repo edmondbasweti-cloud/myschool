@@ -6,6 +6,8 @@ extensions required by the project. Apache serves `public/` as the document
 root. `.dockerignore` excludes local environment files, private configuration,
 and writable local storage from the image.
 
+Vercel functions run in Tokyo (`hnd1`) to stay close to the TiDB Tokyo region.
+
 ## Production environment
 
 Add the application's production variables in the Vercel project settings.
